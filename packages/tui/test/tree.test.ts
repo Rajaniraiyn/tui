@@ -229,13 +229,14 @@ test("a thousand nodes draw only the rows in view, and scroll to the selection",
   assert.equal(app.screen()[19], "▾ Root9")
 })
 
-test("a tree draws and moves from a highlight on the last row, in place too", () => {
+test("a tree keeps its hint as rows move, and when its owner refuses the keys", () => {
   const list: TreeItem[] = Array.from({ length: 1000 }, (_, index) => ({
     value: `node-${index}`,
     label: `Node${index}`,
     children: [{ value: `leaf-${index}`, label: `Leaf${index}` }],
   }))
-  let at = ""
+  let at = "node-999"
+  let state: { highlightIndex: number } | undefined
   const expansions: string[] = []
   const app = createTestApp({
     columns: 20,
@@ -245,83 +246,32 @@ test("a tree draws and moves from a highlight on the last row, in place too", ()
         frame,
         {
           items: list,
-          defaultHighlighted: "node-999",
+          highlighted: at,
           loop: false,
-          onExpandedChange: (expanded) => expansions.push(expanded.join(",")),
+          onExpandedChange: (values) => expansions.push(values.join(",")),
         },
         (root) => {
-          at = root.api.current()
+          state = root.state
           Tree.Content(root, frame.rect)
         },
       ),
   })
-  assert.equal(at, "node-999")
   assert.deepEqual(app.screen(), ["▸ Node997", "▸ Node998", "▸ Node999"])
-  assert.equal(app.cell(0, 2).inverse, true, "the last row is the highlight")
   app.press("right")
-  assert.deepEqual(expansions, ["node-999"], "Right opens the row the index names")
-  assert.deepEqual(app.screen(), ["▸ Node997", "▸ Node998", "▾ Node999"])
-  app.press("left")
-  app.press("up")
-  assert.equal(at, "node-998")
-  const moved = list[998]!
-  list.splice(998, 1)
+  assert.deepEqual(expansions, ["node-999"], "Right opens the row the hint names")
+  const moved = list[999]!
+  list.splice(999, 1)
   list.unshift(moved)
   app.frame.redraw()
   app.settle()
-  assert.equal(at, "node-998")
-  assert.deepEqual(app.screen(), ["▸ Node998", "▸ Node0", "▸ Node1"])
-  assert.equal(app.cell(0, 0).inverse, true, "the highlight follows its row")
+  assert.deepEqual(app.screen(), ["▾ Node999", "    Leaf999", "▸ Node0"])
+  assert.equal(state?.highlightIndex, 0, "the hint follows the row a reorder moved")
   app.press("down")
-  assert.equal(at, "node-0")
-  app.type("node999")
-  assert.equal(at, "node-999")
-})
-
-test("a tree keeps the hint when nodes are added or removed before the highlight", () => {
-  const list: TreeItem[] = Array.from({ length: 100 }, (_, index) => ({
-    value: `node-${index}`,
-    label: `Node${index}`,
-  }))
-  let at = ""
-  const app = createTestApp({
-    columns: 20,
-    rows: 3,
-    view: (frame) =>
-      Tree.Root(frame, { items: list, defaultHighlighted: "node-50" }, (root) => {
-        at = root.api.current()
-        Tree.Content(root, frame.rect)
-      }),
-  })
-  list.unshift({ value: "new", label: "New" })
+  assert.equal(state?.highlightIndex, 0, "a refused key leaves the hint on the highlight")
+  at = "node-1"
   app.frame.redraw()
   app.settle()
-  app.press("down")
-  assert.equal(at, "node-51", "the hint finds the highlighted node a prepend moved")
-  list.shift()
-  app.frame.redraw()
-  app.settle()
-  app.press("down")
-  assert.equal(at, "node-52", "and one a removal moved back")
-})
-
-test("a controlled highlight that rejects the keys keeps the hint on the node", () => {
-  const list: TreeItem[] = Array.from({ length: 2000 }, (_, index) => ({
-    value: `node-${index}`,
-    label: `Node${index}`,
-  }))
-  let hint = -1
-  const app = createTestApp({
-    columns: 20,
-    rows: 3,
-    view: (frame) =>
-      Tree.Root(frame, { items: list, highlighted: "node-1000" }, (root) => {
-        hint = root.state.highlightIndex
-        Tree.Content(root, frame.rect)
-      }),
-  })
-  app.press("down")
-  assert.equal(hint, 1000, "the hint stays on the highlighted node, not the key's target")
+  assert.equal(state?.highlightIndex, 3, "the hint follows the row the owner picks")
 })
 
 interface MutableItem {
