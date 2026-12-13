@@ -143,22 +143,12 @@ function wholeLimit(limit: number) {
 }
 
 /**
- * How many code units an insertion at `start` keeps before `limit`: it counts from the beginning
- * of the cluster `start` falls in, so a cluster that crosses `limit` keeps nothing rather than
- * half.
+ * The end of the longest prefix of `text`, cut at a cluster boundary, that takes at most `limit`
+ * code units: a cluster that would cross `limit` is left out rather than halved.
  * @internal
  */
-function insertPrefixEnd(text: string, start: number, limit: number) {
-  if (!(limit >= start)) {
-    return 0
-  }
+function prefixEnd(text: string, limit: number) {
   let end = 0
-  while (end < start) {
-    end = clusterEnd(clusterAt(text, end))
-  }
-  if (end > limit) {
-    return 0
-  }
   while (end < text.length) {
     const next = clusterEnd(clusterAt(text, end))
     if (next > limit) {
@@ -166,16 +156,20 @@ function insertPrefixEnd(text: string, start: number, limit: number) {
     }
     end = next
   }
-  return end - start
+  return end
 }
 
 /**
- * The end of the longest prefix of `text`, cut at a cluster boundary, that takes at most `limit`
- * code units: a cluster that would cross `limit` is left out rather than halved.
+ * How many code units an insertion at `start` keeps before `limit`: it counts from the end of the
+ * cluster `start` falls in, so a cluster that crosses `limit` keeps nothing rather than half.
  * @internal
  */
-function prefixEnd(text: string, limit: number) {
-  return insertPrefixEnd(text, 0, limit)
+function insertPrefixEnd(text: string, start: number, limit: number) {
+  if (!(limit >= start)) {
+    return 0
+  }
+  const from = clusterBoundary(text, start)
+  return from > limit ? 0 : prefixEnd(text, limit) - start
 }
 
 /**

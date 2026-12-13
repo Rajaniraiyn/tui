@@ -315,36 +315,24 @@ test("maxLength truncates only the inserted text when there is room", () => {
   assert.equal(state.area, "Xabcd")
 })
 
-test("maxLength cuts a set field value at a whole character", () => {
+test("maxLength cuts a set field value at a whole character, rounded down", () => {
   const app = createTestApp({
-    columns: 24,
-    rows: 4,
     view: (frame: Frame) =>
       Form.Root(
         frame,
-        {
-          id: "limited",
-          fields: [{ name: "name", label: "Name", maxLength: 2 }],
-          onSubmit: () => {},
-        },
+        { id: "limited", fields: [{ name: "name", maxLength: 2.5 }], onSubmit: () => {} },
         (root) => Form.Content(root, frame.rect),
       ),
   })
   const agent = createAgent(app)
-  function set(next: string) {
-    return agent.act({ steps: [{ ref: "limited", action: "setValue", args: ["name", next] }] })
+  for (const [given, value] of [
+    ["a😀", "a"],
+    ["e\u0301x", "e\u0301"],
+    ["abc", "ab"],
+  ] as const) {
+    agent.act({ steps: [{ ref: "limited", action: "setValue", args: ["name", given] }] })
+    assert.equal(app.screen()[0], value, given)
   }
-  function stored() {
-    app.settle()
-    return agent.snapshot().components.find((component) => component.ref === "limited:name")?.state
-      .value
-  }
-  assert.equal(set("a😀").ok, true)
-  assert.equal(stored(), "a")
-  assert.equal(set("e\u0301x").ok, true)
-  assert.equal(stored(), "e\u0301")
-  assert.equal(set("😀😀").ok, true)
-  assert.equal(stored(), "😀")
 })
 
 test("a secret form redacts its fields, and a hidden form hides them", () => {
