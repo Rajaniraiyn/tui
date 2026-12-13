@@ -725,9 +725,14 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
         if (region.disabled) {
           continue
         }
+        const pointerRoot = frame.pointerRoot
         frame.pointerRoot = region.root
-        const took = region.wheel?.(item) === true || region.mouse?.(item) === true
-        frame.pointerRoot = ""
+        let took = false
+        try {
+          took = region.wheel?.(item) === true || region.mouse?.(item) === true
+        } finally {
+          frame.pointerRoot = pointerRoot
+        }
         if (took) {
           frame.redraw()
           return COMPONENT
@@ -746,18 +751,26 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
       }
       let tookMouse = false
       if (!region.disabled) {
+        const pointerRoot = frame.pointerRoot
         frame.pointerRoot = region.root
-        tookMouse = region.mouse?.(item) === true
-        frame.pointerRoot = ""
+        try {
+          tookMouse = region.mouse?.(item) === true
+        } finally {
+          frame.pointerRoot = pointerRoot
+        }
       }
       if (tookMouse) {
         frame.redraw()
         return COMPONENT
       }
       if (click && !region.disabled && (region.owner || region.press)) {
+        const pointerRoot = frame.pointerRoot
         frame.pointerRoot = region.root
-        region.press?.(item)
-        frame.pointerRoot = ""
+        try {
+          region.press?.(item)
+        } finally {
+          frame.pointerRoot = pointerRoot
+        }
         frame.redraw()
         return COMPONENT
       }

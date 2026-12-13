@@ -48,6 +48,8 @@ function createDrag(options: DragOptions) {
   // A sample always comes from a press, so the first press builds it with that key.
   let sample: DragSample | null = null
   let active = false
+  let captured = false
+  let ownedId = 0
   let started = false
   let activeFrame: Frame | null = null
   let lastX = 0
@@ -77,12 +79,19 @@ function createDrag(options: DragOptions) {
       return
     }
     active = false
+    const acquired = captured
+    const releaseFrame = activeFrame
+    const owned = ownedId
+    captured = false
+    ownedId = 0
+    activeFrame = null
+    if (acquired && (owned === 0 || releaseFrame?.captureId === owned)) {
+      releaseFrame?.releasePointer?.()
+    }
     if (started) {
       started = false
       options.onEnd?.(target, canceled)
     }
-    activeFrame?.releasePointer?.()
-    activeFrame = null
   }
 
   function update(target: DragSample, key: Key, x: number, y: number) {
@@ -130,6 +139,8 @@ function createDrag(options: DragOptions) {
       }
       const target = sampleFor(key)
       active = true
+      captured = false
+      ownedId = 0
       activeFrame = frame
       started = threshold === 0
       lastX = report.x
@@ -143,28 +154,51 @@ function createDrag(options: DragOptions) {
       target.stepX = 0
       target.stepY = 0
       target.key = key
-      installPointerCapture(frame)
-      frame.capturePointer?.(
-        (next) => {
-          const now = next.mouse
-          if (!now) {
-            return false
-          }
-          if (now.action === "release") {
-            update(target, next, now.x, now.y)
-            finish(target, false)
-            return true
-          }
-          if (now.action === "drag" || now.action === "move") {
-            return move(target, next, now.x, now.y)
-          }
-          return true
-        },
-        {
-          cancelOnEscape: options.cancelOnEscape === true,
-          onCancel: () => finish(target, true),
-        },
-      )
+      try {
+        installPointerCapture(frame)
+        captured =
+          frame.capturePointer?.(
+            (next) => {
+              const now = next.mouse
+              if (!now) {
+                return false
+              }
+              if (now.action === "release") {
+                update(target, next, now.x, now.y)
+                finish(target, false)
+                return true
+              }
+              if (now.action === "drag" || now.action === "move") {
+                return move(target, next, now.x, now.y)
+              }
+              return true
+            },
+            {
+              cancelOnEscape: options.cancelOnEscape === true,
+              onCancel: () => finish(target, true),
+            },
+          ) !== false
+      } catch (error) {
+        active = false
+        captured = false
+        ownedId = 0
+        started = false
+        activeFrame = null
+        throw error
+      }
+      if (!captured) {
+        active = false
+        started = false
+        activeFrame = null
+        return false
+      }
+      ownedId = frame.captureId ?? 0
+      if (!active) {
+        frame.releasePointer?.()
+        captured = false
+        ownedId = 0
+        return false
+      }
       if (started && options.onStart?.(target) === false) {
         finish(target, true)
       }

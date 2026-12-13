@@ -4,6 +4,7 @@ import { createAgent } from "../src/agent/agent.ts"
 import {
   capturePointer,
   CheckboxGroup,
+  createDrag,
   createKeyReader,
   createTestApp,
   definePrimitive,
@@ -15,6 +16,7 @@ import {
   split,
   Table,
   Tabs,
+  text,
 } from "../src/index.ts"
 
 /** An SGR mouse report: a button's code, at a cell from 0. */
@@ -551,4 +553,110 @@ test("a capture leaves wheel reports and other presses on their parts", () => {
   assert.deepEqual(seen, ["scroll-down", "press"])
   app.input(drag(13, 1))
   assert.deepEqual(drags, ["drag 13,1"], "the capture still takes the drags that follow")
+})
+
+test("a second drag on the same frame cancels the first, which can start again", () => {
+  const moves: string[] = []
+  const ended: string[] = []
+  const DragBox = definePrimitive({
+    name: "drag-box",
+    state: () => ({}),
+    api: (context) => ({
+      drag: createDrag({
+        onMove: (sample) => moves.push(`${context.id} ${sample.dx}`),
+        onEnd: (_sample, canceled) => ended.push(`${context.id} ${canceled}`),
+      }),
+    }),
+    slots: (slot, Root) => {
+      const Content = slot("content", {
+        focusable: true,
+        mouse: (key, part) => part.api.drag.mouse(key, part.frame),
+        draw: (part) => text(part.frame, part.rect.x, part.rect.y, "box"),
+      })
+      return { Root, Content }
+    },
+  })
+  const app = createTestApp({
+    mouse: true,
+    columns: 20,
+    rows: 2,
+    view: (frame) => {
+      DragBox.Root(frame, { id: "a" }, (root) =>
+        DragBox.Content(root, { x: 0, y: 0, columns: 5, rows: 2 }),
+      )
+      DragBox.Root(frame, { id: "b" }, (root) =>
+        DragBox.Content(root, { x: 10, y: 0, columns: 5, rows: 2 }),
+      )
+    },
+  })
+  app.input(press(1, 1))
+  app.input(drag(2, 1))
+  assert.deepEqual(moves, ["a 1"])
+  app.input(press(11, 1))
+  assert.deepEqual(ended, ["a true"])
+  app.input(drag(12, 1))
+  assert.deepEqual(moves, ["a 1", "b 1"])
+  app.input(release(12, 1))
+  assert.deepEqual(ended, ["a true", "b false"])
+  app.input(press(1, 1))
+  app.input(drag(2, 1))
+  assert.deepEqual(moves, ["a 1", "b 1", "a 1"])
+  app.input(release(2, 1))
+  assert.deepEqual(ended, ["a true", "b false", "a false"])
+})
+
+test("a throwing cancel rolls the new drag back and restores the pointer root", () => {
+  const drags: Record<string, ReturnType<typeof createDrag>> = {}
+  const moves: string[] = []
+  const DragBox = definePrimitive({
+    name: "drag-box",
+    state: () => ({}),
+    api: (context) => {
+      const handle = createDrag({
+        onMove: (sample) => moves.push(`${context.id} ${sample.dx}`),
+        onEnd: () => {
+          if (context.id === "a") {
+            throw new Error("cancel failed")
+          }
+        },
+      })
+      drags[context.id] = handle
+      return { drag: handle }
+    },
+    slots: (slot, Root) => {
+      const Content = slot("content", {
+        focusable: true,
+        mouse: (key, part) => part.api.drag.mouse(key, part.frame),
+        draw: (part) => text(part.frame, part.rect.x, part.rect.y, "box"),
+      })
+      return { Root, Content }
+    },
+  })
+  const app = createTestApp({
+    mouse: true,
+    columns: 20,
+    rows: 2,
+    view: (frame) => {
+      DragBox.Root(frame, { id: "a" }, (root) =>
+        DragBox.Content(root, { x: 0, y: 0, columns: 5, rows: 2 }),
+      )
+      DragBox.Root(frame, { id: "b" }, (root) =>
+        DragBox.Content(root, { x: 10, y: 0, columns: 5, rows: 2 }),
+      )
+    },
+  })
+  app.input(press(1, 1))
+  assert.equal(drags.a.isDragging(), true)
+  assert.throws(() => app.input(press(11, 1)), /cancel failed/)
+  assert.equal(drags.a.isDragging(), false)
+  assert.equal(drags.b.isDragging(), false)
+  assert.equal(app.frame.pointerRoot, "")
+  assert.equal(app.frame.captureKey, null)
+  app.input(press(11, 1))
+  assert.equal(drags.b.isDragging(), true)
+  app.input(drag(12, 1))
+  assert.deepEqual(moves, ["b 1"])
+  app.input(release(12, 1))
+  assert.equal(drags.b.isDragging(), false)
+  assert.equal(app.frame.pointerRoot, "")
 })
