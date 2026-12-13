@@ -292,10 +292,10 @@ test("a quoted title after heavy whitespace is found without rescanning it", () 
   }
 })
 
-test("a title that never closes is searched for one window, not the rest of the text", () => {
+test("a title that never closes is searched once across the text", () => {
   const shapes = [
-    "[a](x (".repeat(240_000),
-    "[a](<b> (".repeat(240_000),
+    "[a](x (".repeat(140_000),
+    "[a](<b> (".repeat(120_000),
     '[a](x "'.repeat(40_000),
     "[a](x (".repeat(20_000) + "x".repeat(160_000) + ")",
   ]

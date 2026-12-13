@@ -475,10 +475,10 @@ function escapedAt(source: string, at: number, floor: number) {
 /**
  * The index of the `)` that ends a link whose title starts at the whitespace at `at`, or -1.
  * A quoted title stops at its quote, so parentheses in it don't nest, and a quote that runs
- * past `MAX_TITLE` characters isn't a title. Only the window a title fits in is searched, so an
- * address whose title never closes costs that window, not the rest of the text.
+ * past `MAX_TITLE` characters isn't a title. The search for each closer is cached on `ahead`,
+ * so `source` is scanned at most once per closer however many openers carry a title.
  */
-function titleEndAt(source: string, at: number) {
+function titleEndAt(source: string, at: number, ahead: Ahead) {
   let open = at
   while (isLineSpace(source[open] ?? "")) {
     open++
@@ -487,18 +487,22 @@ function titleEndAt(source: string, at: number) {
   if (kind !== '"' && kind !== "'" && kind !== "(") {
     return -1
   }
-  const close = kind === "(" ? ")" : kind
-  const window = source.slice(open + 1, open + MAX_TITLE)
-  let end = window.indexOf(close)
-  while (end >= 0) {
-    if (!escapedAt(source, open + 1 + end, open)) {
-      let after = open + 2 + end
+  const spot = titleSpot(ahead, kind)
+  const limit = open + MAX_TITLE
+  let from = open + 1
+  while (from < limit) {
+    const end = spotAt(spot, source, from)
+    if (end < 0 || end >= limit) {
+      return -1
+    }
+    if (!escapedAt(source, end, open)) {
+      let after = end + 1
       while (isLineSpace(source[after] ?? "")) {
         after++
       }
       return source[after] === ")" ? after : -1
     }
-    end = window.indexOf(close, end + 1)
+    from = end + 1
   }
   return -1
 }
@@ -535,10 +539,17 @@ function angleCloseAt(source: string, start: number) {
  * A link's address from `start`: balanced parentheses nest, an escaped punctuation character is
  * literal, and a title after whitespace is dropped. An address whose parentheses don't balance
  * ends at the first `)`. An address in `<...>` loses its brackets when only a title or nothing
- * follows its `>`; its parentheses are text.
+ * follows its `>`; its parentheses are text. An address with no `)` at or after it ends nothing,
+ * so it stops there.
  */
-function addressAt(source: string, start: number, closes: Ahead) {
-  if (start === closes.failedAddress) {
+function addressAt(source: string, start: number, ahead: Ahead) {
+  if (start === ahead.failedAddress) {
+    return null
+  }
+  ahead.paren ??= spotOf(")")
+  const paren = spotAt(ahead.paren, source, start)
+  if (paren < 0) {
+    ahead.failedAddress = start
     return null
   }
   if (source[start] === "<") {
@@ -550,7 +561,7 @@ function addressAt(source: string, start: number, closes: Ahead) {
       }
       let end = source[after] === ")" ? after : -1
       if (end < 0 && after > close + 1) {
-        end = titleEndAt(source, close + 1)
+        end = titleEndAt(source, close + 1, ahead)
       }
       if (end >= 0) {
         return { url: unescaped(source.slice(start + 1, close).trim()), end }
@@ -583,7 +594,7 @@ function addressAt(source: string, start: number, closes: Ahead) {
     }
     // A title opens at the start of a run of whitespace outside the address's parentheses.
     if (depth === 0 && isLineSpace(char) && (at === start || !isLineSpace(source[at - 1] ?? ""))) {
-      const titled = titleEndAt(source, at)
+      const titled = titleEndAt(source, at, ahead)
       if (titled >= 0) {
         title = at
         end = titled
@@ -593,11 +604,7 @@ function addressAt(source: string, start: number, closes: Ahead) {
   }
   let value: string
   if (end < 0) {
-    end = aheadAt(closes, source, start)
-    if (end < 0) {
-      closes.failedAddress = start
-      return null
-    }
+    end = paren
     value = untitled(source.slice(start, end).trim())
   } else {
     value = source.slice(start, title < 0 ? end : title).trim()
@@ -606,40 +613,98 @@ function addressAt(source: string, start: number, closes: Ahead) {
 }
 
 /**
- * A search for one character, remembered between calls: where it last started, and the first
- * occurrence at or after that place, or -1. The address that found no link is remembered too, so
- * the openers that share it stop at once instead of reading the text after it again.
+ * A search for one character, remembered between calls: no `char` lies in `[from, at)`, and `at`
+ * is the first one at or after `from`, or the end of the text when it has none.
  */
-interface Ahead {
+interface Spot {
   char: string
   from: number
-  found: number
-  failedAddress: number
+  at: number
 }
 
 /**
- * The first `ahead.char` at or after `at`, or -1. Callers ask in order as they move forward, so
- * a hit or a miss is reused until `at` passes it: the text is searched once in all, however many
- * openers find nothing behind it.
+ * The searches the openers of one text share: the `]` that ends a label, the `)` that ends an
+ * address, the two quotes a title can close with, and the address that found no link. A text
+ * with no address behind its brackets never makes the searches for them.
  */
-function aheadAt(ahead: Ahead, source: string, at: number) {
-  if (ahead.from >= 0 && at >= ahead.from && (ahead.found < 0 || at <= ahead.found)) {
-    return ahead.found
+interface Ahead {
+  label: Spot
+  paren: Spot | null
+  quote: Spot | null
+  apostrophe: Spot | null
+  failedAddress: number
+}
+
+/** A fresh search for `char`, which has read nothing yet. */
+function spotOf(char: string) {
+  return { char, from: -1, at: -1 }
+}
+
+/** Fresh searches for the openers of a text, the labels' one already made. */
+function aheads() {
+  const ahead: Ahead = {
+    label: spotOf("]"),
+    paren: null,
+    quote: null,
+    apostrophe: null,
+    failedAddress: -1,
   }
-  ahead.from = at
-  ahead.found = source.indexOf(ahead.char, at)
-  return ahead.found
+  return ahead
+}
+
+/** The search for the closer of a title that opens with `kind`, made the first time it's asked. */
+function titleSpot(ahead: Ahead, kind: string) {
+  if (kind === "(") {
+    ahead.paren ??= spotOf(")")
+    return ahead.paren
+  }
+  if (kind === '"') {
+    ahead.quote ??= spotOf('"')
+    return ahead.quote
+  }
+  ahead.apostrophe ??= spotOf("'")
+  return ahead.apostrophe
+}
+
+/**
+ * The first `spot.char` at or after `at`, or -1. A place the window covers is answered at once,
+ * and one before it only reads the text in between, so the text is searched once in all however
+ * many openers ask.
+ */
+function spotAt(spot: Spot, source: string, at: number) {
+  if (spot.from >= 0 && at >= spot.from && at <= spot.at) {
+    return spot.at < source.length ? spot.at : -1
+  }
+  if (spot.from >= 0 && at < spot.from) {
+    const floor = spot.from
+    let found = at
+    while (found < floor && source[found] !== spot.char) {
+      found++
+    }
+    spot.from = at
+    if (found < floor) {
+      spot.at = found
+    }
+    return spot.at < source.length ? spot.at : -1
+  }
+  spot.from = at
+  spot.at = source.indexOf(spot.char, at)
+  if (spot.at >= 0) {
+    return spot.at
+  }
+  spot.at = source.length
+  return -1
 }
 
 /**
  * A link at `open`, a `[`, whose text runs to the `]` at `label`: its text, its address, and the
  * index of the `)` that ends it. Only a `(` right after that `]` makes the link.
  */
-function linkAt(source: string, open: number, label: number, closes: Ahead) {
+function linkAt(source: string, open: number, label: number, ahead: Ahead) {
   if (source[label + 1] !== "(") {
     return null
   }
-  const address = addressAt(source, label + 2, closes)
+  const address = addressAt(source, label + 2, ahead)
   return address
     ? { text: source.slice(open + 1, label), url: address.url, end: address.end }
     : null
@@ -688,8 +753,7 @@ function inline(source: string, flags: number, out: Piece[], depth = 0) {
     }
     return
   }
-  const labels: Ahead = { char: "]", from: -1, found: -1, failedAddress: -1 }
-  const closes: Ahead = { char: ")", from: -1, found: -1, failedAddress: -1 }
+  const ahead = aheads()
   let closers: Set<string> | null = null
   let table: ScanTable | null = null
   let plain = ""
@@ -844,8 +908,8 @@ function inline(source: string, flags: number, out: Piece[], depth = 0) {
     }
     if (char === "[" || (char === "!" && source[index + 1] === "[")) {
       const open = char === "[" ? index : index + 1
-      const label = aheadAt(labels, source, open + 1)
-      const link = label >= 0 ? linkAt(source, open, label, closes) : null
+      const label = spotAt(ahead.label, source, open + 1)
+      const link = label >= 0 ? linkAt(source, open, label, ahead) : null
       if (link) {
         flush()
         emitLink(link, flags, out, depth)
