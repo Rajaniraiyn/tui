@@ -95,6 +95,11 @@ interface Key {
   ctrl: boolean
   alt: boolean
   shift: boolean
+  /**
+   * Which byte a `newline` came from: `"cr"` for Enter's `0d`, and `"lf"` for `0a`, as Ctrl+J
+   * sends it. Undefined for every other key.
+   */
+  newline?: "cr" | "lf"
   /** What the mouse did, for a `mouse` key. */
   mouse?: Mouse
   /**
@@ -105,6 +110,8 @@ interface Key {
 }
 
 const ESC = "\x1b"
+// The introducer of an SS3 sequence, which F1 to F4 and a few keys start with.
+const SS3 = "O"
 const PASTE_START = "\x1b[200~"
 const PASTE_END = "\x1b[201~"
 const REPLY_OSC = "\x1b]"
@@ -171,23 +178,31 @@ function key(
     ctrl: (bits & 4) !== 0,
     alt: (bits & 2) !== 0,
     shift: (bits & 1) !== 0,
+    newline: undefined,
     mouse: undefined,
     alone: false,
   }
 }
 
+/** A `newline`, saying which byte it came from. */
+function newlineKey(modifiers: number, from: "cr" | "lf", event: KeyEvent = "press"): Key {
+  const item = key("newline", "", modifiers, event)
+  item.newline = from
+  return item
+}
+
 function controlKey(code: number, alt: boolean): Key {
   const modifiers = alt ? 3 : 1
   if (code === 0x0d) {
-    return alt ? key("newline", "", modifiers) : key("enter")
+    return alt ? newlineKey(modifiers, "cr") : key("enter")
   }
   if (code === 0x0a) {
-    return key("newline", "", modifiers)
+    return newlineKey(modifiers, "lf")
   }
   if (code === 0x09) {
     return key("tab", "", modifiers)
   }
-  if (code === 0x7f || code === 0x08) {
+  if (code === 0x7f) {
     return key("backspace", "", modifiers)
   }
   if (code === 0x00) {
@@ -203,7 +218,7 @@ function fromCodePoint(
   typed = "",
 ): Key {
   if (code === 13) {
-    return modifiers > 1 ? key("newline", "", modifiers, event) : key("enter", "", 1, event)
+    return modifiers > 1 ? newlineKey(modifiers, "cr", event) : key("enter", "", 1, event)
   }
   if (code === 9) {
     return key("tab", "", modifiers, event)
@@ -620,15 +635,15 @@ function createKeyReader(options: KeyReaderOptions = {}) {
     }
     // A trailing Escape or Alt+Escape is still part of its read, so it keeps an earlier key from
     // being the read's only keystroke.
-    if (typed + (held === ESC || held === ESC + ESC ? 1 : 0) === 1) {
+    if (typed + (held === ESC || held === ESC + ESC || held === ESC + SS3 ? 1 : 0) === 1) {
       for (const item of keys) {
         if (isTyped(item) && item.name !== "paste") {
           item.alone = true
         }
       }
     }
-    if (held === ESC || held === ESC + ESC) {
-      // A held Esc or Alt+Escape is a key of its own when nothing else was typed in its read.
+    if (held === ESC || held === ESC + ESC || held === ESC + SS3) {
+      // A held Esc, Alt+Escape or SS3 introducer is a key of its own when nothing else was typed.
       heldAlone = typed === 0
     }
     return keys
@@ -640,8 +655,9 @@ function createKeyReader(options: KeyReaderOptions = {}) {
   }
 
   /**
-   * Releases what a read held back: a lone Esc becomes `escape`, and an unfinished CSI, SS3, OSC,
-   * or APC prefix is discarded. A paste that's still arriving is left alone.
+   * Releases what a read held back: a lone Esc becomes `escape`, a held SS3 introducer becomes
+   * Alt+Shift+O, and an unfinished CSI, OSC, or APC prefix is discarded. A paste that's still
+   * arriving is left alone.
    */
   function flush() {
     if (!held || pasting) {
@@ -663,6 +679,12 @@ function createKeyReader(options: KeyReaderOptions = {}) {
       const escape = key("escape", "", 3)
       escape.alone = alone
       return [escape]
+    }
+    if (prefix === ESC + SS3) {
+      // An SS3 introducer with no final byte is the Alt+Shift+O that stands for it, not a lost key.
+      const letter = key("char", "O", 4)
+      letter.alone = alone
+      return [letter]
     }
     return []
   }
