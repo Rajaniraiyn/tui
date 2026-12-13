@@ -26,9 +26,11 @@ function startCapture(
   }
   const cancel = () => {
     active = false
-    frame.captureKey = null
+    endCapture(frame)
     onCancel?.()
   }
+  frame.captureTrap = frame.pointerTrap
+  frame.cancelPointer = cancel
   frame.captureKey = (key) => {
     if (!active) {
       return 0
@@ -42,7 +44,7 @@ function startCapture(
         const handled = handler(key)
         if (action === "release") {
           active = false
-          frame.captureKey = null
+          endCapture(frame)
         }
         return handled ? 1 : 3
       }
@@ -56,6 +58,13 @@ function startCapture(
     }
     return 0
   }
+}
+
+/** Ends the frame's capture, forgetting the trap it was drawn in. */
+function endCapture(frame: Frame) {
+  frame.captureKey = null
+  frame.cancelPointer = undefined
+  frame.captureTrap = ""
 }
 
 /** Starts a capture, installing the behavior on the frame on first use. */
@@ -78,9 +87,7 @@ function installPointerCapture(frame: Frame): void {
     return
   }
   frame.capturePointer = (handler, options) => startCapture(frame, handler, options)
-  frame.releasePointer = () => {
-    frame.captureKey = null
-  }
+  frame.releasePointer = () => endCapture(frame)
 }
 
 /**
@@ -88,7 +95,7 @@ function installPointerCapture(frame: Frame): void {
  * @experimental
  */
 function releasePointer(frame: Frame): void {
-  frame.captureKey = null
+  endCapture(frame)
 }
 
 export { capturePointer, installPointerCapture, releasePointer }

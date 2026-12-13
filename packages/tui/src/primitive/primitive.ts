@@ -365,7 +365,6 @@ interface Core<Props> {
   id: string
   props: Props
   frame: Frame
-  generation: number
   drawn: string[]
   last: string[]
   labels: Map<string, string>
@@ -455,6 +454,13 @@ type RootFunction<State, Api, Props> = (
   body: (root: Part<State, Api, Props>) => void,
 ) => void
 
+let nextSlot = 1
+
+interface FrameInstances<State, Api, Props> {
+  current: Map<string, Instance<State, Api, Props>>
+  previous: Map<string, Instance<State, Api, Props>>
+}
+
 interface Instance<State, Api, Props> {
   core: Core<Props>
   state: State
@@ -487,14 +493,14 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
     Root: RootFunction<State, Api, Props>,
   ) => Parts
 }) {
-  const instances = new Map<string, Instance<State, Api, Props>>()
+  const slot = nextSlot++
+  let active: FrameInstances<State, Api, Props> | null = null
 
   function create(id: string, frame: Frame, props: Props) {
     const core: Core<Props> = {
       id,
       props,
       frame,
-      generation: frame.generation,
       drawn: [],
       last: [],
       labels: new Map(),
@@ -532,17 +538,42 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
       id = `${base}#${count}`
     }
     frame.seen.add(id)
-    const key = `${frame.serial}/${id}`
-    let instance = instances.get(key)
-    // Not drawn in the last frame: it starts over.
-    if (!instance || instance.core.generation < frame.generation - 1) {
-      instance = create(id, frame, props)
-      instances.set(key, instance)
+    let store: FrameInstances<State, Api, Props> | null = null
+    const load = frame.primitiveLoaders.get(slot)
+    if (load) {
+      load()
+      store = active
+      active = null
+    }
+    if (!store) {
+      const fresh: FrameInstances<State, Api, Props> = {
+        current: new Map(),
+        previous: new Map(),
+      }
+      frame.primitiveLoaders.set(slot, () => {
+        active = fresh
+      })
+      frame.primitiveSwaps.push(() => {
+        fresh.previous.clear()
+        const swap = fresh.previous
+        fresh.previous = fresh.current
+        fresh.current = swap
+        return fresh.current.size + fresh.previous.size
+      })
+      store = fresh
+    }
+    let instance = store.current.get(id)
+    if (!instance) {
+      instance = store.previous.get(id)
+      store.previous.delete(id)
+      if (!instance) {
+        instance = create(id, frame, props)
+      }
+      store.current.set(id, instance)
     }
     const { core } = instance
     core.props = props
     core.frame = frame
-    core.generation = frame.generation
     core.last = core.drawn
     core.drawn = []
     core.presses.clear()
@@ -580,7 +611,7 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
       value: "",
       label: "",
       core,
-      trapped: frame.trapDepth > 0,
+      trapped: frame.trap !== "",
       drew: [],
     }
     const agent = definition.agent
@@ -629,142 +660,142 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
       if (options.present && !options.present(current)) {
         return
       }
-      const focusable =
-        parent.props.focusable !== false &&
-        (typeof options.focusable === "function"
-          ? options.focusable(current)
-          : options.focusable === true)
-      current.focused = focusable && frame.focused === focusId
-      parent.drew.push(name)
-      const privacy = parent.props.agent
-      if (privacy === "secret" || privacy === "hidden") {
-        frame.privateParts.push({ rect, privacy })
+      const previousTrap = frame.trap
+      const previousOwner = frame.owner
+      const previousBlocked = frame.blocked
+      const previousKeys = frame.keysHandler
+      const previousKeysOwner = frame.keysHandlerOwner
+      if (modal) {
+        frame.trap = focusId
       }
-      if (options.style || parent.props.style) {
-        const own = options.style ? options.style(current) : NO_STYLE
-        current.style = frame.styles.style(
-          parent.props.style ? instanceStyle(own, parent.props.style) : own,
-        )
-      }
-      const itemDisabled = item.disabled === true
-      if (item.value) {
-        core.drawn.push(item.value)
-        core.labels.set(item.value, current.label)
-        if (itemDisabled) {
-          core.disabled.add(item.value)
-        } else if (options.press) {
-          const press = options.press
-          core.presses.set(item.value, (key) => press(current, key))
+      try {
+        const focusable =
+          parent.props.focusable !== false &&
+          (typeof options.focusable === "function"
+            ? options.focusable(current)
+            : options.focusable === true)
+        current.focused = focusable && frame.focused === focusId
+        parent.drew.push(name)
+        const privacy = parent.props.agent
+        if (privacy === "secret" || privacy === "hidden") {
+          frame.privateParts.push({ rect, privacy })
         }
-      }
-      const own = options.keys
-      const root = definition.keys
-      const keys = (key: Key) =>
-        (own ? own(key, current) : false) || (root ? root(key, current) : false)
-      const disabled =
-        itemDisabled ||
-        parent.props.disabled === true ||
-        options.disabled === true ||
-        (typeof options.disabled === "function" && options.disabled(current))
-      const blocked = frame.blocked || disabled
-      const parentKeys = frame.keysHandler
-      const parentKeysOwner = frame.keysHandlerOwner
-      const ownsKeys = own !== undefined || root !== undefined
-      if (focusable) {
-        const acceptsTab =
-          options.acceptsTab === true ||
-          (typeof options.acceptsTab === "function" && options.acceptsTab(current))
-        frame.focusables.push({
-          id: focusId,
-          root: core.id,
-          trapped,
-          trap: frame.trapIds[frame.trapIds.length - 1] ?? "",
-          keys,
-          tabIndex: parent.props.tabIndex,
-          disabled: blocked,
-          acceptsTab,
-          autoFocus: parent.props.autoFocus === true,
-          onFocus: parent.props.onFocus,
-          onBlur: parent.props.onBlur,
-        })
-      }
-      if (overlay) {
-        const first = options.keysFirst ?? settings?.keysFirst
-        const escape = settings?.escape
-        const outsidePress = settings?.outsidePress
-        frame.layers.push({
-          id: focusId,
-          owner: core.id,
-          rect,
-          modal,
-          contains: settings?.contains ?? null,
-          keysFirst: first ? (key: Key) => first(key, current) : null,
-          keysFirstOwner: first ? core.id : "",
-          keys: ownsKeys ? keys : parentKeys,
-          keysOwner: ownsKeys ? core.id : parentKeys ? parentKeysOwner : "",
-          onEscape: escape ? (key: Key) => escape(key, current) : null,
-          onEscapeOwner: escape ? core.id : "",
-          onOutsidePress: outsidePress ? (key: Key) => outsidePress(key, current) : null,
-          onOutsidePressOwner: outsidePress ? core.id : "",
-          initialFocus: settings?.initialFocusRule
-            ? (settings.initialFocusRule() ?? "")
-            : (settings?.initialFocus ?? ""),
-          finalFocus: settings?.finalFocusRule
-            ? (settings.finalFocusRule() ?? "")
-            : (settings?.finalFocus ?? ""),
-          restoreFocus: settings?.restoreFocusRule
-            ? settings.restoreFocusRule()
-            : settings?.restoreFocus !== false,
-        })
-        if (modal) {
-          frame.trapDepth++
-          frame.trapIds.push(focusId)
+        if (options.style || parent.props.style) {
+          const own = options.style ? options.style(current) : NO_STYLE
+          current.style = frame.styles.style(
+            parent.props.style ? instanceStyle(own, parent.props.style) : own,
+          )
         }
-      }
-      const owner = frame.owner
-      if (frame.mouse) {
-        const press = item.value ? options.press : undefined
-        const mouse = options.mouse
-        const wheel = options.wheel
-        const region = focusable ? focusId : owner
-        if (region || press || mouse || wheel) {
-          frame.regions.push({
-            rect,
-            owner: region,
+        const itemDisabled = item.disabled === true
+        if (item.value) {
+          core.drawn.push(item.value)
+          core.labels.set(item.value, current.label)
+          if (itemDisabled) {
+            core.disabled.add(item.value)
+          } else if (options.press) {
+            const press = options.press
+            core.presses.set(item.value, (key) => press(current, key))
+          }
+        }
+        const own = options.keys
+        const root = definition.keys
+        const keys = (key: Key) =>
+          (own ? own(key, current) : false) || (root ? root(key, current) : false)
+        const disabled =
+          itemDisabled ||
+          parent.props.disabled === true ||
+          options.disabled === true ||
+          (typeof options.disabled === "function" && options.disabled(current))
+        const blocked = previousBlocked || disabled
+        const ownsKeys = own !== undefined || root !== undefined
+        if (focusable) {
+          const acceptsTab =
+            options.acceptsTab === true ||
+            (typeof options.acceptsTab === "function" && options.acceptsTab(current))
+          frame.focusables.push({
+            id: focusId,
             root: core.id,
-            trapped,
+            trap: frame.trap,
+            keys,
+            tabIndex: parent.props.tabIndex,
             disabled: blocked,
-            keys: ownsKeys ? keys : parentKeys,
-            press: press ? (key) => press(current, key) : null,
-            mouse: mouse ? (key) => mouse(key, current) : null,
-            wheel: wheel ? (key) => wheel(key, current) : null,
+            acceptsTab,
+            autoFocus: parent.props.autoFocus === true,
+            onFocus: parent.props.onFocus,
+            onBlur: parent.props.onBlur,
           })
         }
-      }
-      if (focusable) {
-        frame.owner = focusId
-      }
-      if (options.fill && current.raised) {
-        paint(frame, rect, parent.props.style ?? NO_STYLE)
-      }
-      const blockedBefore = frame.blocked
-      frame.blocked = blocked
-      frame.keysHandler = ownsKeys ? keys : parentKeys
-      frame.keysHandlerOwner = ownsKeys ? core.id : parentKeysOwner
-      if (options.decorate) {
-        current.rect = options.decorate(current)
-      }
-      if (body) {
-        body(current)
-      } else if (options.draw) {
-        options.draw(current)
-      }
-      frame.blocked = blockedBefore
-      frame.keysHandler = parentKeys
-      frame.keysHandlerOwner = parentKeysOwner
-      frame.owner = owner
-      if (modal) {
-        frame.trapDepth--
+        if (overlay) {
+          const first = options.keysFirst ?? settings?.keysFirst
+          const escape = settings?.escape
+          const outsidePress = settings?.outsidePress
+          frame.layers.push({
+            id: focusId,
+            owner: core.id,
+            rect,
+            modal,
+            contains: settings?.contains ?? null,
+            keysFirst: first ? (key: Key) => first(key, current) : null,
+            keysFirstOwner: first ? core.id : "",
+            keys: ownsKeys ? keys : previousKeys,
+            keysOwner: ownsKeys ? core.id : previousKeys ? previousKeysOwner : "",
+            onEscape: escape ? (key: Key) => escape(key, current) : null,
+            onEscapeOwner: escape ? core.id : "",
+            onOutsidePress: outsidePress ? (key: Key) => outsidePress(key, current) : null,
+            onOutsidePressOwner: outsidePress ? core.id : "",
+            initialFocus: settings?.initialFocusRule
+              ? (settings.initialFocusRule() ?? "")
+              : (settings?.initialFocus ?? ""),
+            finalFocus: settings?.finalFocusRule
+              ? (settings.finalFocusRule() ?? "")
+              : (settings?.finalFocus ?? ""),
+            restoreFocus: settings?.restoreFocusRule
+              ? settings.restoreFocusRule()
+              : settings?.restoreFocus !== false,
+          })
+        }
+        if (frame.mouse) {
+          const press = item.value ? options.press : undefined
+          const mouse = options.mouse
+          const wheel = options.wheel
+          const region = focusable ? focusId : previousOwner
+          if (region || press || mouse || wheel) {
+            frame.regions.push({
+              rect,
+              owner: region,
+              root: core.id,
+              trap: frame.trap,
+              disabled: blocked,
+              keys: ownsKeys ? keys : previousKeys,
+              press: press ? (key) => press(current, key) : null,
+              mouse: mouse ? (key) => mouse(key, current) : null,
+              wheel: wheel ? (key) => wheel(key, current) : null,
+            })
+          }
+        }
+        if (focusable) {
+          frame.owner = focusId
+        }
+        if (options.fill && current.raised) {
+          paint(frame, rect, parent.props.style ?? NO_STYLE)
+        }
+        frame.blocked = blocked
+        frame.keysHandler = ownsKeys ? keys : previousKeys
+        frame.keysHandlerOwner = ownsKeys ? core.id : previousKeysOwner
+        if (options.decorate) {
+          current.rect = options.decorate(current)
+        }
+        if (body) {
+          body(current)
+        } else if (options.draw) {
+          options.draw(current)
+        }
+      } finally {
+        frame.trap = previousTrap
+        frame.owner = previousOwner
+        frame.blocked = previousBlocked
+        frame.keysHandler = previousKeys
+        frame.keysHandlerOwner = previousKeysOwner
       }
     }
     return draw
