@@ -154,6 +154,22 @@ test("a read that completes the sequence cancels the lone Esc deadline", () => {
   }
 })
 
+test("an app's cursor shape goes back when it stops", () => {
+  const stream = fakeTerminal()
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    view: (frame) => {
+      text(frame, 0, 0, "hi")
+      frame.cursor = { x: 1, y: 0, shape: "bar" }
+    },
+  })
+  const drawn = stream.text()
+  assert.match(drawn, /\x1b\[5 q/, "the shape is written with the frame")
+  app.stop()
+  assert.match(stream.text().slice(drawn.length), /\x1b\[0 q/, "and given back as it stops")
+})
+
 test("done settles when the app stops, so cleanup runs after the terminal is back", async () => {
   const stream = fakeTerminal()
   const app = runApp({

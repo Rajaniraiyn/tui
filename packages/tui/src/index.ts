@@ -95,6 +95,8 @@ export {
   align,
   type Align,
   center,
+  type Cursor,
+  type CursorShape,
   type FocusDetails,
   type Frame,
   type PointerCaptureOptions,

@@ -1258,7 +1258,7 @@ function runApp(options: AppOptions) {
       loop.frame.redraw()
       paint()
     },
-    onRestore: () => (inline ? renderer.leave() : new Uint8Array(0)),
+    onRestore: () => (inline ? renderer.leave() : renderer.shapeReset()),
     onResume: () => {
       renderer.invalidate()
       loop.frame.redraw()
