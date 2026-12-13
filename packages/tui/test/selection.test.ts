@@ -294,6 +294,86 @@ test("createSelection keeps its record of a selection the owner edits while taki
   assert.deepEqual(selected, ["a", "b", "c", "d"])
 })
 
+test("createSelection shrinks a range whose owner echoes its values in another order", () => {
+  const values = ["c", "a", "e", "b", "d"]
+  let selected: readonly string[] = []
+  let sorted = false
+  const emitted: (readonly string[])[] = []
+  const selection = createSelection({
+    mode: () => "multiple",
+    values: () => values,
+    selected: () => selected,
+    set: (next) => {
+      emitted.push(next)
+      selected = sorted ? next.toSorted() : next.toReversed()
+      return true
+    },
+    current: () => "c",
+  })
+  selection.extendTo("a", null)
+  assert.deepEqual(emitted.at(-1), ["c", "a"])
+  selection.extendTo("e", null)
+  assert.deepEqual(emitted.at(-1), ["c", "a", "e"])
+  selection.extendTo("a", null)
+  assert.deepEqual(emitted.at(-1), ["c", "a"])
+  sorted = true
+  selection.extendTo("b", null)
+  assert.deepEqual(emitted.at(-1), ["c", "a", "e", "b"])
+  selection.extendTo("a", null)
+  assert.deepEqual(emitted.at(-1), ["c", "a"])
+  assert.deepEqual(selected, ["a", "c"])
+})
+
+test("createSelection treats an owner that changes the set as an external update", () => {
+  const values = ["a", "b", "c", "d", "e"]
+  let selected: readonly string[] = []
+  const emitted: (readonly string[])[] = []
+  const selection = createSelection({
+    mode: () => "multiple",
+    values: () => values,
+    selected: () => selected,
+    set: (next) => {
+      emitted.push(next)
+      selected = next.toReversed()
+      return true
+    },
+    current: () => "a",
+  })
+  selection.extendTo("b", null)
+  assert.deepEqual(emitted.at(-1), ["a", "b"])
+  selected = ["e"]
+  selection.extendTo("c", null)
+  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "e"])
+  selected = ["a", "b", "d", "e"]
+  selection.extendTo("c", null)
+  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "d", "e"])
+})
+
+test("createSelection tells an owner's repeated values apart from its own selection", () => {
+  const values = ["a", "b", "c", "b"]
+  let selected: readonly string[] = []
+  const emitted: (readonly string[])[] = []
+  const selection = createSelection({
+    mode: () => "multiple",
+    values: () => values,
+    selected: () => selected,
+    set: (next) => {
+      emitted.push(next)
+      selected = next.toReversed()
+      return true
+    },
+    current: () => "a",
+  })
+  selection.extendTo("b", null)
+  assert.deepEqual(emitted.at(-1), ["a", "b", "b"])
+  selected = ["a"]
+  selection.extendTo("c", null)
+  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "b"])
+  selected = ["a", "b", "c", "c"]
+  selection.extendTo("a", null)
+  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "b"])
+})
+
 test("createSelection selects and toggles every selectable value", () => {
   const values = ["a", "b", "c", "d"]
   const { selection, selected } = selectionOf(values, (value) => value !== "b")

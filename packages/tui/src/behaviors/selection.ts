@@ -52,17 +52,41 @@ function orderedIn(all: readonly string[], wanted: readonly string[]) {
 function ordered(options: SelectionOptions, values: readonly string[]) {
   return orderedIn(options.values(), values)
 }
-/** Whether two selections hold the same values in the same order. */
+/** Whether two lists hold every value as often as the other, whatever their order. */
+function sameValues(left: readonly string[], right: readonly string[]) {
+  const counts = new Map<string, number>()
+  for (let index = 0; index < right.length; index++) {
+    const value = right[index]
+    const seen = counts.get(value)
+    counts.set(value, seen === undefined ? 1 : seen + 1)
+  }
+  for (let index = 0; index < left.length; index++) {
+    const value = left[index]
+    const seen = counts.get(value)
+    if (seen === undefined) {
+      return false
+    }
+    if (seen === 1) {
+      counts.delete(value)
+    } else {
+      counts.set(value, seen - 1)
+    }
+  }
+  return counts.size === 0
+}
+/** Whether two selections hold the same values, in any order. */
 function matchesValues(left: readonly string[] | null, right: readonly string[]) {
   if (left === null || left.length !== right.length) {
     return false
   }
+  let inOrder = true
   for (let index = 0; index < left.length; index++) {
     if (left[index] !== right[index]) {
-      return false
+      inOrder = false
+      break
     }
   }
-  return true
+  return inOrder || sameValues(left, right)
 }
 /** The selection now, recording it as this state's when an owner echoed what it wrote last. */
 function observedSelection(state: SelectionState, options: SelectionOptions) {
