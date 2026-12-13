@@ -1,5 +1,5 @@
 import { writeSync } from "node:fs"
-import { createKeyReader, type Key } from "./keys.ts"
+import { createKeyReader, type Key, type KeyReaderOptions } from "./keys.ts"
 
 /**
  * The stream an app reads keys from: stdin by default. A terminal stream sets raw mode; another
@@ -102,6 +102,11 @@ interface TerminalOptions {
    * Terminals with the kitty keyboard protocol send them; others send presses as before.
    */
   keyEvents?: boolean
+  /**
+   * How long the reader holds a partial escape sequence: `createKeyReader`'s `escapeDelay` for a
+   * lone Esc and `sequenceDelay` for an unfinished sequence.
+   */
+  keyDelays?: KeyReaderOptions
   /** @internal Runs synchronously as a signal ends the app, before the terminal is put back. */
   onSignalStart?: () => void
   /**
@@ -259,7 +264,7 @@ type SignalName = "SIGHUP" | "SIGINT" | "SIGQUIT" | "SIGTERM"
 function bindTerminal(options: TerminalOptions) {
   const customInput = options.input
   const customOutput = options.output
-  const reader = createKeyReader()
+  const reader = createKeyReader(options.keyDelays)
   const inline = options.inline ?? false
   // The capture in force, which the app can change while it runs.
   let mouse = inline ? "off" : mouseMode(options.mouse)
