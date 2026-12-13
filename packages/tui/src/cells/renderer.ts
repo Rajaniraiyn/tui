@@ -1,5 +1,6 @@
 import type { NoThrow } from "@scriptc/types"
 import type { Cursor } from "../app/frame.ts"
+import { CURSOR_DEFAULT } from "../terminal/terminal.ts"
 import { type Cells, CLUSTER, createCells, rowText } from "./cells.ts"
 import {
   BOLD,
@@ -240,7 +241,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
       return
     }
     shape = 0
-    writeAscii(out, "\x1b[0 q")
+    writeAscii(out, CURSOR_DEFAULT)
   }
 
   function color(value: number, background: boolean) {
