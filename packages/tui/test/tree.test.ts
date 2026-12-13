@@ -229,6 +229,101 @@ test("a thousand nodes draw only the rows in view, and scroll to the selection",
   assert.equal(app.screen()[19], "▾ Root9")
 })
 
+test("a tree draws and moves from a highlight on the last row, in place too", () => {
+  const list: TreeItem[] = Array.from({ length: 1000 }, (_, index) => ({
+    value: `node-${index}`,
+    label: `Node${index}`,
+    children: [{ value: `leaf-${index}`, label: `Leaf${index}` }],
+  }))
+  let at = ""
+  const expansions: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Tree.Root(
+        frame,
+        {
+          items: list,
+          defaultHighlighted: "node-999",
+          loop: false,
+          onExpandedChange: (expanded) => expansions.push(expanded.join(",")),
+        },
+        (root) => {
+          at = root.api.current()
+          Tree.Content(root, frame.rect)
+        },
+      ),
+  })
+  assert.equal(at, "node-999")
+  assert.deepEqual(app.screen(), ["▸ Node997", "▸ Node998", "▸ Node999"])
+  assert.equal(app.cell(0, 2).inverse, true, "the last row is the highlight")
+  app.press("right")
+  assert.deepEqual(expansions, ["node-999"], "Right opens the row the index names")
+  assert.deepEqual(app.screen(), ["▸ Node997", "▸ Node998", "▾ Node999"])
+  app.press("left")
+  app.press("up")
+  assert.equal(at, "node-998")
+  const moved = list[998]!
+  list.splice(998, 1)
+  list.unshift(moved)
+  app.frame.redraw()
+  app.settle()
+  assert.equal(at, "node-998")
+  assert.deepEqual(app.screen(), ["▸ Node998", "▸ Node0", "▸ Node1"])
+  assert.equal(app.cell(0, 0).inverse, true, "the highlight follows its row")
+  app.press("down")
+  assert.equal(at, "node-0")
+  app.type("node999")
+  assert.equal(at, "node-999")
+})
+
+test("a tree keeps the hint when nodes are added or removed before the highlight", () => {
+  const list: TreeItem[] = Array.from({ length: 100 }, (_, index) => ({
+    value: `node-${index}`,
+    label: `Node${index}`,
+  }))
+  let at = ""
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Tree.Root(frame, { items: list, defaultHighlighted: "node-50" }, (root) => {
+        at = root.api.current()
+        Tree.Content(root, frame.rect)
+      }),
+  })
+  list.unshift({ value: "new", label: "New" })
+  app.frame.redraw()
+  app.settle()
+  app.press("down")
+  assert.equal(at, "node-51", "the hint finds the highlighted node a prepend moved")
+  list.shift()
+  app.frame.redraw()
+  app.settle()
+  app.press("down")
+  assert.equal(at, "node-52", "and one a removal moved back")
+})
+
+test("a controlled highlight that rejects the keys keeps the hint on the node", () => {
+  const list: TreeItem[] = Array.from({ length: 2000 }, (_, index) => ({
+    value: `node-${index}`,
+    label: `Node${index}`,
+  }))
+  let hint = -1
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Tree.Root(frame, { items: list, highlighted: "node-1000" }, (root) => {
+        hint = root.state.highlightIndex
+        Tree.Content(root, frame.rect)
+      }),
+  })
+  app.press("down")
+  assert.equal(hint, 1000, "the hint stays on the highlighted node, not the key's target")
+})
+
 interface MutableItem {
   value: string
   label: string

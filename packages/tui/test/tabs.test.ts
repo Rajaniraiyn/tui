@@ -117,6 +117,124 @@ test("an in-place edit in the middle of a long tab row reaches the next arrow", 
   assert.equal(value, "changed")
 })
 
+test("a tab row keeps the hint when items are added or removed before the open tab", () => {
+  const live = Array.from({ length: 100 }, (_, index) => ({
+    value: `tab-${index}`,
+    label: `Tab ${index}`,
+  }))
+  let opened = ""
+  const app = createTestApp({
+    columns: 30,
+    rows: 1,
+    view: (frame) =>
+      Tabs.Root(
+        frame,
+        {
+          id: "tabs",
+          items: live,
+          defaultValue: "tab-50",
+          onValueChange: (value) => (opened = value),
+        },
+        (root) => Tabs.List(root, frame.rect),
+      ),
+  })
+  live.unshift({ value: "new", label: "New" })
+  app.frame.redraw()
+  app.settle()
+  app.press("right")
+  assert.equal(opened, "tab-51", "the hint finds the open tab a prepend moved")
+  live.shift()
+  app.frame.redraw()
+  app.settle()
+  app.press("right")
+  assert.equal(opened, "tab-52", "and one a removal moved back")
+})
+
+test("a controlled open value that rejects the keys keeps the hint on the open tab", () => {
+  const live = Array.from({ length: 2000 }, (_, index) => ({
+    value: `tab-${index}`,
+    label: `Tab ${index}`,
+  }))
+  let hint = -1
+  const app = createTestApp({
+    columns: 30,
+    rows: 1,
+    view: (frame) =>
+      Tabs.Root(frame, { id: "tabs", items: live, value: "tab-1000" }, (root) => {
+        hint = root.state.highlightIndex
+        Tabs.List(root, frame.rect)
+      }),
+  })
+  app.press("right")
+  assert.equal(hint, 1000, "the hint stays on the open tab, not the key's target")
+})
+
+test("a tab row opens and moves from a tab at the end of a long row, in place too", () => {
+  const longer = Array.from({ length: 2000 }, (_, index) => ({
+    value: `tab-${index}`,
+    label: `Tab ${index}`,
+  }))
+  const opened: string[] = []
+  const app = createTestApp({
+    columns: 30,
+    rows: 1,
+    view: (frame) =>
+      Tabs.Root(
+        frame,
+        {
+          id: "tabs",
+          items: longer,
+          defaultValue: "tab-1999",
+          onValueChange: (value) => opened.push(value),
+        },
+        (root) => Tabs.List(root, frame.rect),
+      ),
+  })
+  app.press("right")
+  assert.deepEqual(opened, ["tab-0"], "the last tab wraps to the first")
+  app.press("end")
+  app.press("left")
+  assert.deepEqual(opened, ["tab-0", "tab-1999", "tab-1998"])
+  const moved = longer[1998]!
+  longer.splice(1998, 1)
+  longer.unshift(moved)
+  app.frame.redraw()
+  app.settle()
+  app.press("right")
+  assert.deepEqual(opened, ["tab-0", "tab-1999", "tab-1998", "tab-0"], "the keys go on in place")
+})
+
+test("a tab row opens the first tab when the open value is gone", () => {
+  const live = [
+    { value: "a", label: "A" },
+    { value: "b", label: "B" },
+    { value: "c", label: "C" },
+  ]
+  const opened: string[] = []
+  const app = createTestApp({
+    columns: 30,
+    rows: 1,
+    view: (frame) =>
+      Tabs.Root(
+        frame,
+        {
+          id: "tabs",
+          items: live,
+          defaultValue: "b",
+          onValueChange: (value) => opened.push(value),
+        },
+        (root) => Tabs.List(root, frame.rect),
+      ),
+  })
+  live[1] = { value: "x", label: "X" }
+  app.frame.redraw()
+  app.settle()
+  assert.equal(app.cell(1, 0).bold, true, "the first tab is open")
+  assert.equal(app.cell(5, 0).bold, false)
+  app.press("right")
+  assert.deepEqual(opened, ["x"], "the keys go on from the first tab")
+})
+
 test("tabs wrap by default", () => {
   const opened: string[] = []
   const app = createTestApp({

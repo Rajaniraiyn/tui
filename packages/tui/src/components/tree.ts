@@ -1,6 +1,10 @@
 import { text } from "../app/frame.ts"
 import { mergeStyles, resting } from "../app/theme.ts"
-import { createNavigationState, navigationMove } from "../behaviors/list-navigation.ts"
+import {
+  createNavigationState,
+  hintedIndex,
+  navigationMoveIndex,
+} from "../behaviors/list-navigation.ts"
 import { flattenTree, type TreeItem, type TreeRow } from "../behaviors/tree-collection.ts"
 import {
   anchoredOffset,
@@ -11,7 +15,7 @@ import {
   wheelSteps,
 } from "../behaviors/scroll.ts"
 import type { ListKeysProps } from "../behaviors/list-keys.ts"
-import { createTypeaheadState, typeaheadFind } from "../behaviors/typeahead.ts"
+import { createTypeaheadState, typeaheadFindIndex } from "../behaviors/typeahead.ts"
 import type { StyleInput } from "../cells/style.ts"
 import {
   type ChangeDetails,
@@ -117,6 +121,11 @@ function createTree() {
       shownRows: -1,
       /** Whether the next draw scrolls the highlight into view, even when it didn't move. */
       reveal: false,
+      /**
+       * The index the highlight was found at last among the visible rows: each read checks that
+       * the row there is still the highlighted one.
+       */
+      highlightIndex: -1,
     }),
     api: (context, state) => {
       const navigation = createNavigationState({ loop: context.props().loop ?? true })
@@ -220,8 +229,8 @@ function createTree() {
         }
         return visibleAbove(chosen) || (values()[0] ?? "")
       }
-      function labelOf(value: string) {
-        return row(value)?.label ?? value
+      function labelAt(position: number) {
+        return rows()[position]?.label ?? ""
       }
       function isExpanded(value: string) {
         return state.expanded.get().includes(value)
@@ -264,7 +273,7 @@ function createTree() {
           return false
         }
         const at = current()
-        const index = all.findIndex((candidate) => candidate.value === at)
+        const index = hintedIndex(all, at, state.highlightIndex)
         if (key.name === "right" && !key.ctrl && !key.alt) {
           const onRow = all[index]
           if (!onRow?.hasChildren) {
@@ -277,6 +286,7 @@ function createTree() {
           const child = all[index + 1]
           if (child && child.parent === onRow.value) {
             moveTo(child.value, "list-navigation", key)
+            state.highlightIndex = current() === child.value ? index + 1 : index
             return true
           }
           return false
@@ -296,16 +306,21 @@ function createTree() {
           }
           return false
         }
-        const moved = navigationMove(navigation, values(), at, key)
-        if (moved !== null) {
+        const movedAt = navigationMoveIndex(navigation, all.length, index, key)
+        const moved = movedAt === null ? undefined : all[movedAt]?.value
+        if (moved !== undefined && movedAt !== null) {
           moveTo(moved, "list-navigation", key)
+          state.highlightIndex = current() === moved ? movedAt : index
           return true
         }
         if (context.props().typeahead !== false) {
-          const found = typeaheadFind(typeahead, values(), labelOf, at, key)
+          const found = typeaheadFindIndex(typeahead, all.length, labelAt, index, key)
           if (found !== null) {
-            moveTo(found, "list-navigation", key)
-            return true
+            const next = all[found]?.value
+            if (next !== undefined) {
+              moveTo(next, "list-navigation", key)
+              return true
+            }
           }
         }
         const spaceSelects =
@@ -508,10 +523,9 @@ function createTree() {
         draw: (content) => {
           const all = content.api.rows()
           const at = content.api.current()
-          const index = Math.max(
-            0,
-            all.findIndex((row) => row.value === at),
-          )
+          const found = hintedIndex(all, at, content.state.highlightIndex)
+          content.state.highlightIndex = found
+          const index = Math.max(0, found)
           const { x, y, columns, rows } = content.rect
           // Content changes keep the row the anchor names; the view still follows the highlight
           // when the highlight moves, not when the wheel moved the view away from it.
