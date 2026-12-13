@@ -413,6 +413,9 @@ function createKeyReader(options: KeyReaderOptions = {}) {
   const sequenceDelay = options.sequenceDelay ?? 250
   let pasting = false
   let pasted = ""
+  // A reply too long to hold is dropped up to its terminator: an OSC's BEL or ST, an APC's ST.
+  // "" when nothing is being discarded.
+  let discarding = ""
   let held = ""
   // How long the held prefix waits: `escapeDelay` for a lone Esc, otherwise `sequenceDelay`.
   let heldDelay = 0
@@ -479,6 +482,21 @@ function createKeyReader(options: KeyReaderOptions = {}) {
         index = close + PASTE_END.length
         continue
       }
+      if (discarding) {
+        const st = chunk.indexOf("\x1b\\", index)
+        const bell = discarding === "osc" ? chunk.indexOf("\x07", index) : -1
+        const close = st < 0 ? bell : bell < 0 ? st : Math.min(st, bell)
+        if (close < 0) {
+          // A split ST's first half waits whole for the next read.
+          if (chunk.length > index && chunk.endsWith(ESC)) {
+            holdFor(ESC, sequenceDelay)
+          }
+          break
+        }
+        discarding = ""
+        index = close + (close === bell ? 1 : 2)
+        continue
+      }
       if (chunk.startsWith(PASTE_START, index)) {
         pasting = true
         index += PASTE_START.length
@@ -491,6 +509,8 @@ function createKeyReader(options: KeyReaderOptions = {}) {
             holdFor(chunk.slice(index), sequenceDelay)
             break
           }
+          // Past what can be held: drop the rest up to its ST rather than type it.
+          discarding = "apc"
           index += 2
           continue
         }
@@ -507,6 +527,8 @@ function createKeyReader(options: KeyReaderOptions = {}) {
             holdFor(chunk.slice(index), sequenceDelay)
             break
           }
+          // Past what can be held: drop the rest up to its BEL or ST rather than type it.
+          discarding = "osc"
           index += 2
           continue
         }
@@ -641,10 +663,21 @@ function createKeyReader(options: KeyReaderOptions = {}) {
 
   /**
    * Releases what a read held back: a lone Esc becomes `escape`, and an unfinished CSI, SS3, OSC,
-   * or APC prefix is discarded. A paste that's still arriving is left alone.
+   * or APC prefix is discarded. A reply past its hold cap stops being discarded: what follows it
+   * is read as keys again. A paste that's still arriving is left alone.
    */
   function flush() {
-    if (!held || pasting) {
+    if (pasting) {
+      return []
+    }
+    if (discarding) {
+      discarding = ""
+      held = ""
+      heldDelay = 0
+      heldAlone = false
+      return []
+    }
+    if (!held) {
       return []
     }
     const prefix = held
