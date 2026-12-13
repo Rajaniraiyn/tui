@@ -217,6 +217,109 @@ test("an opener that cannot close does not rescan the text after it", () => {
   }
 })
 
+const lettersOf = (text: string) => text.replace(/[^a-z]/g, "")
+
+const timedRender = (source: string) => {
+  const start = performance.now()
+  const lines = markdown.lines(source, 80)
+  const took = performance.now() - start
+  assert.ok(took < 1000, `${JSON.stringify(source.slice(0, 8))} took ${Math.round(took)}ms`)
+  assert.equal(lettersOf(rows(lines).join("")), lettersOf(source), "no letter is lost")
+}
+
+test("hostile nesting lays its words out instead of overflowing the stack", () => {
+  const shapes = [
+    "*a ".repeat(4000) + "a*".repeat(4000),
+    "**a ".repeat(4000) + "a**".repeat(4000),
+    "~~a ".repeat(4000) + "a~~".repeat(4000),
+    "[a ".repeat(4000) + "x" + "](u)".repeat(4000),
+    "*a _b ~c [d <e".repeat(3000),
+    "*a **b *c* b** a***".repeat(2000),
+    "*_~[<`".repeat(2000),
+  ]
+  for (const source of shapes) {
+    timedRender(source)
+  }
+})
+
+test("unclosed code fences are searched once", () => {
+  const decreasing = Array.from({ length: 800 }, (_, at) => "`".repeat(800 - at) + " ").join("")
+  const shapes = [
+    "a" + decreasing,
+    "` ".repeat(20_000),
+    "`` ".repeat(20_000),
+    "`a``b ".repeat(20_000),
+    "a " + Array.from({ length: 300 }, (_, at) => "`".repeat(300 - at)).join("a"),
+  ]
+  for (const source of shapes) {
+    timedRender(source)
+  }
+})
+
+test("link and image openers are searched once", () => {
+  const shapes = [
+    "[".repeat(400_000) + "]x",
+    "[a](x ".repeat(80_000) + ")",
+    ")" + "[a](x ".repeat(80_000),
+    "![a](".repeat(50_000),
+    "[a](".repeat(50_000) + "(",
+  ]
+  for (const source of shapes) {
+    timedRender(source)
+  }
+})
+
+test("an address that finds no close is read once, however many openers share it", () => {
+  const shapes = [
+    "[".repeat(40_000) + "](" + "x".repeat(40_000),
+    "![".repeat(40_000) + "](" + "x".repeat(40_000),
+    "[".repeat(20_000) + "](<" + "x".repeat(20_000),
+  ]
+  for (const source of shapes) {
+    timedRender(source)
+  }
+})
+
+test("a quoted title after heavy whitespace is found without rescanning it", () => {
+  const shapes = [
+    "[a]((" + " ".repeat(80_000) + "x)",
+    "[a]((" + " ".repeat(80_000) + '")',
+    "[a]((" + "\t".repeat(40_000) + "x)",
+    "[a]((" + " ".repeat(20_000) + "x  ".repeat(20_000),
+  ]
+  for (const source of shapes) {
+    timedRender(source)
+  }
+})
+
+test("a title that never closes is searched for one window, not the rest of the text", () => {
+  const shapes = [
+    "[a](x (".repeat(240_000),
+    "[a](<b> (".repeat(240_000),
+    '[a](x "'.repeat(40_000),
+    "[a](x (".repeat(20_000) + "x".repeat(160_000) + ")",
+  ]
+  for (const source of shapes) {
+    timedRender(source)
+  }
+})
+
+test("a whitespace-heavy table divider is tested once", () => {
+  const shapes = [
+    "|x\n" + " ".repeat(80_000),
+    "|x\n-" + " ".repeat(80_000) + "x",
+    "|a|\n|:-:|\n" + "|x|\n".repeat(20_000),
+  ]
+  for (const source of shapes) {
+    timedRender(source)
+  }
+})
+
+test("a long paragraph is joined once", () => {
+  timedRender("a\n".repeat(200_000))
+  timedRender("ab ".repeat(100_000) + "\n\n" + "cd ".repeat(100_000))
+})
+
 test("lists nest and hang their lines; tasks show their state; quotes have a bar", () => {
   assert.deepEqual(
     render(
