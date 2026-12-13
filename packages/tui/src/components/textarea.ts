@@ -17,7 +17,7 @@ import {
   type RootProps,
 } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
-import { widthOf } from "../text/text.ts"
+import { clusterBoundary, insertPrefixEnd, prefixEnd, wholeLimit, widthOf } from "../text/text.ts"
 
 /** @experimental */
 interface TextareaProps extends RootProps {
@@ -110,9 +110,14 @@ function createTextarea() {
         return props.disabled === true || props.readOnly === true
       }
 
+      function limit() {
+        const max = context.props().maxLength
+        return max === undefined ? undefined : wholeLimit(max)
+      }
+
       function change(value: string, cursor: number, reason: TextEditReason, key: Key) {
         const before = state.value.get()
-        const max = context.props().maxLength
+        const max = limit()
         let edited = value
         let at = Math.min(cursor, value.length)
         if (max !== undefined && value.length > max && value.length > before.length) {
@@ -123,10 +128,10 @@ function createTextarea() {
           if (room <= 0 || start < 0) {
             return true
           }
-          const keep = Math.min(added, room)
+          const keep = insertPrefixEnd(value, start, start + room)
           edited =
             value.slice(0, start) + value.slice(start, start + keep) + value.slice(start + added)
-          at = start + keep
+          at = clusterBoundary(edited, start + keep)
         }
         if (edited === before || reason === "cursor" || state.value.set(edited, reason, key)) {
           state.cursor = at
@@ -167,8 +172,8 @@ function createTextarea() {
           if (locked()) {
             return
           }
-          const max = context.props().maxLength
-          const next = max !== undefined && value.length > max ? value.slice(0, max) : value
+          const max = limit()
+          const next = max !== undefined ? value.slice(0, prefixEnd(value, max)) : value
           if (state.value.set(next, "imperative", null)) {
             state.cursor = next.length
           }

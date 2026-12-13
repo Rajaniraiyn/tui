@@ -5,6 +5,7 @@ import { createTestApp, type Frame, type Rect, Textarea, type TextareaProps } fr
 
 function textarea(props: TextareaProps, rect: Rect = { x: 0, y: 0, columns: 10, rows: 3 }) {
   const state = { value: props.defaultValue ?? "", submitted: [] as string[], rows: 0 }
+  const ref: { api: { setValue: (value: string) => void } | null } = { api: null }
   const app = createTestApp({
     columns: rect.columns,
     rows: rect.rows,
@@ -19,11 +20,12 @@ function textarea(props: TextareaProps, rect: Rect = { x: 0, y: 0, columns: 10, 
         },
         (root) => {
           state.rows = root.api.rows(rect.columns)
+          ref.api = root.api
           Textarea.Field(root, rect)
         },
       ),
   })
-  return { app, state }
+  return { app, state, ref }
 }
 
 test("text wraps after the last space that fits, and a long word anywhere", () => {
@@ -184,4 +186,91 @@ test("an empty focused textarea draws at a width of -1, 0 and 1", () => {
     assert.equal(app.focused(), "empty/field")
     assert.deepEqual(app.screen(), ["", ""])
   }
+})
+
+test("maxLength stops a textarea at a whole character, never inside one", () => {
+  const cases = [
+    { typed: "😀", maxLength: 1, value: "" },
+    { typed: "😀", maxLength: 2, value: "😀" },
+    { typed: "a😀", maxLength: 2, value: "a" },
+    { typed: "a😀", maxLength: 3, value: "a😀" },
+  ]
+  for (const { typed, maxLength, value } of cases) {
+    const { app, state } = textarea({ maxLength })
+    app.type(typed)
+    assert.equal(state.value, value, `${typed} at ${maxLength}`)
+    assert.doesNotMatch(state.value, /\p{Cs}/u)
+    assert.deepEqual(app.screen()[0], value)
+  }
+})
+
+test("maxLength fits a pasted emoji into a textarea only when the whole character fits", () => {
+  const family = "👨‍👩‍👧‍👦"
+  const cases = [
+    { pasted: "e\u0301", maxLength: 1, value: "" },
+    { pasted: "e\u0301", maxLength: 2, value: "e\u0301" },
+    { pasted: family, maxLength: 3, value: "" },
+    { pasted: family, maxLength: 10, value: "" },
+    { pasted: family, maxLength: 11, value: family },
+    { pasted: `a${family}`, maxLength: 11, value: "a" },
+  ]
+  for (const { pasted, maxLength, value } of cases) {
+    const { app, state } = textarea({ maxLength })
+    app.input(`\x1b[200~${pasted}\x1b[201~`)
+    assert.equal(state.value, value, `${pasted} at ${maxLength}`)
+    assert.doesNotMatch(state.value, /\p{Cs}/u)
+  }
+})
+
+test("maxLength trims only what is pasted into a textarea, at a whole character", () => {
+  const cut = textarea({ maxLength: 6 })
+  cut.app.type("abc")
+  cut.app.input("\x1b[200~e\u0301😀\x1b[201~")
+  assert.equal(cut.state.value, "abce\u0301")
+  const full = textarea({ maxLength: 5 })
+  full.app.type("abc")
+  full.app.input("\x1b[200~😀😀\x1b[201~")
+  assert.equal(full.state.value, "abc😀")
+  full.app.input("\x1b[200~😀\x1b[201~")
+  assert.equal(full.state.value, "abc😀")
+  assert.doesNotMatch(full.state.value, /\p{Cs}/u)
+})
+
+test("maxLength takes an insertion that joins the text as one character", () => {
+  const joined = textarea({ maxLength: 3, defaultValue: "👩" })
+  joined.app.input("\x1b[200~\u200d💻\x1b[201~")
+  assert.equal(joined.state.value, "👩")
+  assert.doesNotMatch(joined.state.value, /\p{Cs}/u)
+  const accent = textarea({ maxLength: 1, defaultValue: "e" })
+  accent.app.input("\x1b[200~\u0301\x1b[201~")
+  assert.equal(accent.state.value, "e")
+  const fit = textarea({ maxLength: 2, defaultValue: "e" })
+  fit.app.input("\x1b[200~\u0301x\x1b[201~")
+  assert.equal(fit.state.value, "e\u0301")
+})
+
+test("maxLength puts the cursor after a character the insertion joins", () => {
+  const flag = textarea({ maxLength: 4, defaultValue: "🇸" })
+  flag.app.press("home")
+  flag.app.input("\x1b[200~🇺x\x1b[201~")
+  assert.equal(flag.state.value, "🇺🇸")
+  assert.doesNotMatch(flag.state.value, /\p{Cs}/u)
+  flag.app.press("backspace")
+  assert.equal(flag.state.value, "")
+})
+
+test("a textarea's maxLength cuts a set value at a whole character", () => {
+  const family = "👨‍👩‍👧‍👦"
+  const short = textarea({ maxLength: 1 })
+  short.ref.api?.setValue("😀")
+  short.app.settle()
+  assert.equal(short.state.value, "")
+  const wide = textarea({ maxLength: 10 })
+  wide.ref.api?.setValue(family)
+  wide.app.settle()
+  assert.equal(wide.state.value, "")
+  const fits = textarea({ maxLength: 11 })
+  fits.ref.api?.setValue(`${family}x`)
+  fits.app.settle()
+  assert.equal(fits.state.value, family)
 })

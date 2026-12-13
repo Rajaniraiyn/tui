@@ -10,7 +10,16 @@ import {
   type RootProps,
 } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
-import { clusterAt, clusterEnd, clusterWidth, widthOf } from "../text/text.ts"
+import {
+  clusterAt,
+  clusterBoundary,
+  clusterEnd,
+  clusterWidth,
+  insertPrefixEnd,
+  prefixEnd,
+  wholeLimit,
+  widthOf,
+} from "../text/text.ts"
 
 /** @experimental */
 interface InputProps extends RootProps {
@@ -65,9 +74,13 @@ function createInput() {
         const props = context.props()
         return props.disabled === true || props.readOnly === true
       }
-      function limited(value: string) {
+      function limit() {
         const max = context.props().maxLength
-        return max === undefined ? value : value.slice(0, max)
+        return max === undefined ? undefined : wholeLimit(max)
+      }
+      function limited(value: string) {
+        const max = limit()
+        return max === undefined ? value : value.slice(0, prefixEnd(value, max))
       }
       function edit(key: Key) {
         if (locked()) {
@@ -86,7 +99,7 @@ function createInput() {
         if (next === null) {
           return false
         }
-        const max = context.props().maxLength
+        const max = limit()
         let edited = next
         if (max !== undefined && next.value.length > max && next.value.length > value.length) {
           // Only the inserted text gives way: existing text is never dropped.
@@ -96,14 +109,15 @@ function createInput() {
           if (room <= 0 || start < 0) {
             return true
           }
-          const keep = Math.min(added, room)
+          const keep = insertPrefixEnd(next.value, start, start + room)
+          const clamped =
+            next.value.slice(0, start) +
+            next.value.slice(start, start + keep) +
+            next.value.slice(start + added)
           edited = {
             ...next,
-            value:
-              next.value.slice(0, start) +
-              next.value.slice(start, start + keep) +
-              next.value.slice(start + added),
-            cursor: start + keep,
+            value: clamped,
+            cursor: clusterBoundary(clamped, start + keep),
           }
         }
         if (edited.value === value || state.value.set(edited.value, edited.reason, key)) {

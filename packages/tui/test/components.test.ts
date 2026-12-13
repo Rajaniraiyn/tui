@@ -30,6 +30,29 @@ function appleLabel() {
   return "Apple"
 }
 
+function limitedInput(maxLength: number, initial = "") {
+  const state = { value: initial }
+  const ref: { api: { setValue: (value: string) => void } | null } = { api: null }
+  const app = createTestApp({
+    columns: 10,
+    rows: 1,
+    view: (frame: Frame) =>
+      Input.Root(
+        frame,
+        {
+          value: state.value,
+          maxLength,
+          onValueChange: (value) => (state.value = value),
+        },
+        (root) => {
+          ref.api = root.api
+          Input.Field(root, frame.rect)
+        },
+      ),
+  })
+  return { app, state, ref }
+}
+
 const fruits = [
   { value: "apple", label: "Apple" },
   { value: "banana", label: "Banana" },
@@ -216,6 +239,102 @@ test("an input's api clears its text", () => {
   app.settle()
   assert.deepEqual(app.screen(), [""])
   assert.equal(ref.api?.clear(), false)
+})
+
+test("maxLength stops an input at a whole character, never inside one", () => {
+  const cases = [
+    { typed: "😀", maxLength: 1, value: "" },
+    { typed: "😀", maxLength: 2, value: "😀" },
+    { typed: "a😀", maxLength: 2, value: "a" },
+    { typed: "a😀", maxLength: 3, value: "a😀" },
+  ]
+  for (const { typed, maxLength, value } of cases) {
+    const { app, state } = limitedInput(maxLength)
+    app.type(typed)
+    assert.equal(state.value, value, `${typed} at ${maxLength}`)
+    assert.doesNotMatch(state.value, /\p{Cs}/u)
+    assert.deepEqual(app.screen(), [value])
+  }
+})
+
+test("maxLength fits a pasted emoji only when the whole character fits", () => {
+  const family = "👨‍👩‍👧‍👦"
+  const cases = [
+    { pasted: "e\u0301", maxLength: 1, value: "" },
+    { pasted: "e\u0301", maxLength: 2, value: "e\u0301" },
+    { pasted: family, maxLength: 3, value: "" },
+    { pasted: family, maxLength: 10, value: "" },
+    { pasted: family, maxLength: 11, value: family },
+    { pasted: `a${family}`, maxLength: 11, value: "a" },
+  ]
+  for (const { pasted, maxLength, value } of cases) {
+    const { app, state } = limitedInput(maxLength)
+    app.input(`\x1b[200~${pasted}\x1b[201~`)
+    assert.equal(state.value, value, `${pasted} at ${maxLength}`)
+    assert.doesNotMatch(state.value, /\p{Cs}/u)
+  }
+})
+
+test("maxLength trims only what is inserted, at a whole character", () => {
+  const middle = limitedInput(6)
+  middle.app.type("abcd")
+  middle.app.press("home")
+  middle.app.input("\x1b[200~😀\x1b[201~")
+  assert.equal(middle.state.value, "😀abcd")
+  assert.deepEqual(middle.app.frame.cursor, { x: 2, y: 0 })
+  const cut = limitedInput(6)
+  cut.app.type("abc")
+  cut.app.input("\x1b[200~e\u0301😀\x1b[201~")
+  assert.equal(cut.state.value, "abce\u0301")
+  assert.deepEqual(cut.app.frame.cursor, { x: 4, y: 0 })
+  const full = limitedInput(5)
+  full.app.type("abc")
+  full.app.input("\x1b[200~😀😀\x1b[201~")
+  assert.equal(full.state.value, "abc😀")
+  full.app.input("\x1b[200~😀\x1b[201~")
+  assert.equal(full.state.value, "abc😀")
+  assert.doesNotMatch(full.state.value, /\p{Cs}/u)
+})
+
+test("maxLength takes an insertion that joins the text as one character", () => {
+  const joined = limitedInput(3, "👩")
+  joined.app.input("\x1b[200~\u200d💻\x1b[201~")
+  assert.equal(joined.state.value, "👩")
+  assert.doesNotMatch(joined.state.value, /\p{Cs}/u)
+  assert.deepEqual(joined.app.frame.cursor, { x: 2, y: 0 })
+  const accent = limitedInput(1, "e")
+  accent.app.input("\x1b[200~\u0301\x1b[201~")
+  assert.equal(accent.state.value, "e")
+  const fit = limitedInput(2, "e")
+  fit.app.input("\x1b[200~\u0301x\x1b[201~")
+  assert.equal(fit.state.value, "e\u0301")
+})
+
+test("maxLength puts the cursor after a character the insertion joins", () => {
+  const flag = limitedInput(4, "🇸")
+  flag.app.press("home")
+  flag.app.input("\x1b[200~🇺x\x1b[201~")
+  assert.equal(flag.state.value, "🇺🇸")
+  assert.doesNotMatch(flag.state.value, /\p{Cs}/u)
+  assert.deepEqual(flag.app.frame.cursor, { x: 2, y: 0 })
+  flag.app.press("backspace")
+  assert.equal(flag.state.value, "")
+})
+
+test("an input's maxLength cuts a set value at a whole character", () => {
+  const family = "👨‍👩‍👧‍👦"
+  const short = limitedInput(1)
+  short.ref.api?.setValue("😀")
+  short.app.settle()
+  assert.equal(short.state.value, "")
+  const wide = limitedInput(10)
+  wide.ref.api?.setValue(family)
+  wide.app.settle()
+  assert.equal(wide.state.value, "")
+  const fits = limitedInput(11)
+  fits.ref.api?.setValue(`${family}x`)
+  fits.app.settle()
+  assert.equal(fits.state.value, family)
 })
 
 test("a listbox wraps by default, and automatic activation picks as it moves", () => {
