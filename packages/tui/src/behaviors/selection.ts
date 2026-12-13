@@ -21,14 +21,18 @@ interface SelectionOptions {
   selectable?: (value: string) => boolean
 }
 
-/** The anchor and base a set of selection operations shares. @internal */
+/** The anchor, base, and written selections a set of selection operations shares. @internal */
 interface SelectionState {
   anchor: string
   base: readonly string[]
+  /** A snapshot of the selection this state wrote last, taken before an owner can change it. */
+  last: readonly string[] | null
+  /** The selection an owner echoed last, still this state's when a newer write went unread. */
+  confirmed: readonly string[] | null
 }
 
 function createSelectionState(): SelectionState {
-  return { anchor: "", base: [] }
+  return { anchor: "", base: [], last: null, confirmed: null }
 }
 
 function selectedOf(options: SelectionOptions) {
@@ -40,17 +44,55 @@ function hasValue(options: SelectionOptions, value: string) {
 function canSelect(options: SelectionOptions, value: string) {
   return options.selectable ? options.selectable(value) : true
 }
-function ordered(options: SelectionOptions, values: readonly string[]) {
-  const wanted = new Set(values)
-  return options.values().filter((value) => wanted.has(value))
+/** The values of `wanted` that `all` draws, in its order, once for each time it draws them. */
+function orderedIn(all: readonly string[], wanted: readonly string[]) {
+  const selected = new Set(wanted)
+  return all.filter((value) => selected.has(value))
 }
-function commit(
+function ordered(options: SelectionOptions, values: readonly string[]) {
+  return orderedIn(options.values(), values)
+}
+/** Whether two selections hold the same values in the same order. */
+function matchesValues(left: readonly string[] | null, right: readonly string[]) {
+  if (left === null || left.length !== right.length) {
+    return false
+  }
+  for (let index = 0; index < left.length; index++) {
+    if (left[index] !== right[index]) {
+      return false
+    }
+  }
+  return true
+}
+/** The selection now, recording it as this state's when an owner echoed what it wrote last. */
+function observedSelection(state: SelectionState, options: SelectionOptions) {
+  const selected = options.selected()
+  if (matchesValues(state.last, selected)) {
+    state.confirmed = state.last
+  }
+  return selected
+}
+/**
+ * Stores a selection that replaces the range's base, keeping a copy the owner cannot edit and
+ * dropping the echo, which belonged to the base being replaced.
+ */
+function replaceBase(
+  state: SelectionState,
   options: SelectionOptions,
+  anchor: string,
   values: readonly string[],
   reason: string,
   key: Key | null,
 ) {
-  return options.set(values, reason, key)
+  const held = values.slice()
+  if (!options.set(values, reason, key)) {
+    return false
+  }
+  state.anchor = anchor
+  state.base = held
+  state.last = held
+  state.confirmed = null
+  return true
 }
 
 /** The selection operations `createSelection` returns. @experimental */
@@ -85,23 +127,13 @@ function selectionSelectOnly(
   if (!canSelect(options, value)) {
     return false
   }
-  const next = ordered(options, [value])
-  const changed = commit(options, next, key ? "item-press" : "imperative", key)
-  if (changed) {
-    state.anchor = value
-    state.base = next
-  }
-  return changed
+  const reason = key ? "item-press" : "imperative"
+  return replaceBase(state, options, value, ordered(options, [value]), reason, key)
 }
 
 /** Drops every selected value. @internal */
 function selectionClear(state: SelectionState, options: SelectionOptions, key: Key | null) {
-  const changed = commit(options, [], key ? "item-press" : "imperative", key)
-  if (changed) {
-    state.anchor = ""
-    state.base = []
-  }
-  return changed
+  return replaceBase(state, options, "", [], key ? "item-press" : "imperative", key)
 }
 
 /** Checks a value that is not selected, and unchecks one that is. @internal */
@@ -119,20 +151,14 @@ function selectionToggle(
       ? selectionClear(state, options, key)
       : selectionSelectOnly(state, options, value, key)
   }
-  const was = options.selected()
-  const on = !was.includes(value)
-  const next = on
-    ? ordered(options, [...was, value])
-    : ordered(
+  const was = observedSelection(state, options)
+  const next = was.includes(value)
+    ? ordered(
         options,
         was.filter((candidate) => candidate !== value),
       )
-  const changed = commit(options, next, key ? "item-press" : "imperative", key)
-  if (changed) {
-    state.anchor = value
-    state.base = next
-  }
-  return changed
+    : ordered(options, [...was, value])
+  return replaceBase(state, options, value, next, key ? "item-press" : "imperative", key)
 }
 
 /** The values from the anchor to `value`, added to what was selected before the range. @internal */
@@ -150,26 +176,60 @@ function selectionExtendTo(
   }
   const all = options.values()
   const from = state.anchor || options.current() || value
-  const start = all.indexOf(from)
-  const end = all.indexOf(value)
+  let start = -1
+  let end = -1
+  for (let index = 0; index < all.length; index++) {
+    const candidate = all[index]
+    if (start < 0 && candidate === from) {
+      start = index
+    }
+    if (end < 0 && candidate === value) {
+      end = index
+    }
+    if (start >= 0 && end >= 0) {
+      break
+    }
+  }
   if (start < 0 || end < 0) {
-    return selectionSelectOnly(state, options, value, key)
+    const pressed = key ? "item-press" : "imperative"
+    return replaceBase(state, options, value, orderedIn(all, [value]), pressed, key)
   }
   const first = Math.min(start, end)
   const last = Math.max(start, end)
-  const before = state.anchor ? state.base : options.selected()
-  const range = all.slice(first, last + 1)
-  const next = ordered(
-    options,
-    before.concat(
-      options.selectable ? range.filter((candidate) => canSelect(options, candidate)) : range,
-    ),
-  )
+  const selectable = options.selectable
+  const selected = observedSelection(state, options)
+  const own = matchesValues(state.last, selected) || matchesValues(state.confirmed, selected)
+  const before = state.anchor !== "" && own ? state.base : selected
+  const wanted = new Set<string>()
+  for (let index = first; index <= last; index++) {
+    const candidate = all[index]
+    if (selectable === undefined || selectable(candidate)) {
+      wanted.add(candidate)
+    }
+  }
+  const keep = before.length === 0 ? null : new Set(before)
+  const kept: string[] = []
+  const next: string[] = []
+  for (let index = 0; index < all.length; index++) {
+    const candidate = all[index]
+    const held = keep !== null && keep.has(candidate)
+    if (held) {
+      kept.push(candidate)
+    }
+    if (held || wanted.has(candidate)) {
+      next.push(candidate)
+    }
+  }
   const reason = key && key.name !== "mouse" ? "list-navigation" : key ? "item-press" : "imperative"
-  const changed = commit(options, next, reason, key)
+  const snapshot = next.slice()
+  const changed = options.set(next, reason, key)
   if (changed) {
     state.anchor = from
-    state.base = ordered(options, before)
+    state.base = kept
+    state.last = snapshot
+    if (!own) {
+      state.confirmed = null
+    }
   }
   return changed
 }
@@ -210,18 +270,25 @@ function allSelectable(options: SelectionOptions) {
   return next
 }
 
+/** Whether every value that can be selected already is. */
+function everySelectable(options: SelectionOptions) {
+  const values = options.values()
+  for (let index = 0; index < values.length; index++) {
+    const value = values[index]
+    if (canSelect(options, value) && !hasValue(options, value)) {
+      return false
+    }
+  }
+  return true
+}
+
 /** Selects every selectable value. Multiple mode only. @internal */
 function selectionSelectAll(state: SelectionState, options: SelectionOptions, key: Key | null) {
   if (options.mode() === "single") {
     return false
   }
-  const next = allSelectable(options)
-  const changed = commit(options, next, key ? "select-all" : "imperative", key)
-  if (changed) {
-    state.anchor = ""
-    state.base = next
-  }
-  return changed
+  const reason = key ? "select-all" : "imperative"
+  return replaceBase(state, options, "", allSelectable(options), reason, key)
 }
 
 /** Selects every selectable value, or clears the selection when they all are. @internal */
@@ -229,24 +296,10 @@ function selectionToggleAll(state: SelectionState, options: SelectionOptions, ke
   if (options.mode() === "single") {
     return false
   }
-  const values = options.values()
-  let every = true
-  for (let index = 0; index < values.length; index++) {
-    const value = values[index]
-    if (canSelect(options, value) && !hasValue(options, value)) {
-      every = false
-      break
-    }
-  }
-  if (!every) {
+  if (!everySelectable(options)) {
     return selectionSelectAll(state, options, key)
   }
-  const changed = commit(options, [], key ? "select-all" : "imperative", key)
-  if (changed) {
-    state.anchor = ""
-    state.base = []
-  }
-  return changed
+  return replaceBase(state, options, "", [], key ? "select-all" : "imperative", key)
 }
 
 /**
