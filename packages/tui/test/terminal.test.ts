@@ -170,6 +170,52 @@ test("an app's cursor shape goes back when it stops", () => {
   assert.match(stream.text().slice(drawn.length), /\x1b\[0 q/, "and given back as it stops")
 })
 
+test("a terminal focus report reaches the app's onFocusChange", () => {
+  const stream = fakeTerminal()
+  const seen: boolean[] = []
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    mouse: true,
+    view: () => {},
+    onFocusChange: (focused) => seen.push(focused),
+  })
+  stream.send("\x1b[I")
+  stream.send("\x1b[I\x1b[O")
+  app.stop()
+  assert.deepEqual(seen, [true, true, false], "focus and blur, in order")
+})
+
+test("keyDelays reaches the reader runApp makes", () => {
+  mock.timers.enable({ apis: ["setTimeout"] })
+  const stream = fakeTerminal()
+  const names: string[] = []
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    view: () => {},
+    keyDelays: { escapeDelay: 5, sequenceDelay: 10 },
+    keys: (key) => {
+      names.push(key.name)
+      return true
+    },
+  })
+  try {
+    stream.send("\x1b")
+    mock.timers.tick(1)
+    assert.deepEqual(names, [], "a lone Esc waits for its escapeDelay")
+    mock.timers.tick(4)
+    assert.deepEqual(names, ["escape"])
+    stream.send("\x1b[")
+    mock.timers.tick(10)
+    stream.send("A")
+    assert.deepEqual(names, ["escape", "char"], "the CSI was released at its sequenceDelay")
+  } finally {
+    app.stop()
+    mock.timers.reset()
+  }
+})
+
 test("done settles when the app stops, so cleanup runs after the terminal is back", async () => {
   const stream = fakeTerminal()
   const app = runApp({
