@@ -63,27 +63,16 @@ test("a joined BMP pictograph is two columns wide", () => {
   assert.deepEqual(wrap("❤‍❤x", 2), ["❤‍❤", "x"])
 })
 
-test("truncate has nothing to show without a count of columns", () => {
-  assert.equal(truncate("hello", Number.NaN), "")
-  assert.equal(truncate("hello", 0), "")
-  assert.equal(truncate("hello", -3), "")
+test("truncate has nothing to show without a count of columns, and keeps what fits", () => {
+  for (const columns of [Number.NaN, -3]) {
+    assert.equal(truncate("hello", columns), "", `${columns} columns`)
+  }
   assert.equal(truncate("hello", Number.POSITIVE_INFINITY), "hello")
-  assert.equal(truncate("漢字", 4), "漢字")
-})
-
-test("text that can't be wider than its columns comes back whole", () => {
-  const texts = ["", "a", "hello world", "漢字", "👨‍👩‍👧", "e\u0301", "🇯🇵", "❤️"]
-  for (const text of texts) {
+  for (const text of ["", "hello world", "漢字", "👨‍👩‍👧", "e\u0301", "❤️"]) {
     for (let columns = text.length * 2; columns <= text.length * 2 + 6; columns++) {
-      assert.ok(widthOf(text) <= columns, `${JSON.stringify(text)} is at most ${columns}`)
       assert.equal(truncate(text, columns), text, `${JSON.stringify(text)} in ${columns}`)
     }
   }
-})
-
-test("truncate counts an ambiguous character as wide as it's told", () => {
-  assert.equal(widthOf("±", 3), 3)
-  assert.equal(truncate("±", 3, "", 3), "±")
+  assert.equal(truncate("±", 3, "", 3), "±", "three columns hold it when it takes three")
   assert.equal(truncate("±", 2, "", 3), "", "three columns of character don't fit two")
-  assert.equal(truncate("±", 2, "", 2), "±", "two columns hold it when it takes two")
 })

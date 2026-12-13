@@ -96,22 +96,9 @@ function colorOf(color: Color | undefined) {
  * into another channel.
  */
 function level(value: number, threshold: number) {
-  let channel = value
-  if (!(channel >= 0)) {
-    channel = 0
-  } else if (channel > 255) {
-    channel = 255
-  }
-  let raise = threshold
-  if (!(raise >= 0)) {
-    raise = 0
-  } else if (raise > 1) {
-    raise = 1
-  }
+  const channel = value >= 0 ? Math.min(value, 255) : 0
+  const raise = threshold >= 0 ? Math.min(threshold, 1) : 0
   const raised = Math.floor((channel * 31) / 255 + raise)
-  if (!(raised > 0)) {
-    return 0
-  }
   return raised > 31 ? 31 : raised
 }
 

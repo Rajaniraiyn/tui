@@ -185,11 +185,8 @@ function write(
     }
     const codePoint = text.codePointAt(start) ?? SPACE
     if (end - start === (codePoint > 0xffff ? 2 : 1)) {
-      if (codePoint >= 0xd800 && codePoint <= 0xdfff) {
-        chars[at] = 0xfffd
-      } else {
-        chars[at] = isControl(codePoint) ? pictureOf(codePoint) : codePoint
-      }
+      const surrogate = codePoint >= 0xd800 && codePoint <= 0xdfff
+      chars[at] = surrogate ? 0xfffd : isControl(codePoint) ? pictureOf(codePoint) : codePoint
     } else {
       chars[at] = (CLUSTER | clusters.length) >>> 0
       const slice = text.slice(start, end)
