@@ -50,6 +50,43 @@ test("keys, modifiers and sequences", () => {
   assert.deepEqual(names("\x1b[999q"), [], "an unknown sequence is skipped whole")
 })
 
+test("Ctrl+H keeps its own key beside Backspace", () => {
+  const [ctrlH] = read("\x08")
+  assert.equal(ctrlH.name, "char")
+  assert.equal(ctrlH.base, "h")
+  assert.equal(ctrlH.ctrl, true)
+  assert.ok(matchesShortcut(ctrlH, "ctrl+h"))
+  assert.ok(!matchesShortcut(ctrlH, "backspace"))
+  const [backspace] = read("\x7f")
+  assert.equal(backspace.name, "backspace")
+})
+
+test("a newline says which byte it came from", () => {
+  const [cr] = read("\x1b\r")
+  assert.equal(cr.name, "newline")
+  assert.equal(cr.newline, "cr")
+  const [lf] = read("\x1b\n")
+  assert.equal(lf.name, "newline")
+  assert.equal(lf.newline, "lf")
+  assert.ok(matchesShortcut(lf, "alt+newline"))
+  assert.equal(read("\n")[0]?.newline, "lf")
+  assert.equal(read("\r")[0]?.newline, undefined, "Enter isn't a newline")
+})
+
+test("a held ESC O that times out is Alt+Shift+O", () => {
+  const reader = createKeyReader()
+  assert.deepEqual(reader.read("\x1bO"), [], "an SS3 introducer waits for its rest")
+  assert.equal(reader.flushDelay(), 250)
+  const [recovered] = reader.flush()
+  assert.equal(recovered?.name, "char")
+  assert.equal(recovered?.text, "O")
+  assert.ok(recovered && matchesShortcut(recovered, "alt+shift+o"))
+  assert.equal(recovered?.alone, true)
+  // The keys that do complete an SS3 sequence are unchanged.
+  assert.deepEqual(names("\x1bOP"), ["f1"])
+  assert.deepEqual(names("\x1b[27;3;79~"), ["char"])
+})
+
 test("an escaped Enter keeps its alt modifier", () => {
   const [altEnter] = read("\x1b\r")
   assert.equal(altEnter.name, "newline")
@@ -244,6 +281,21 @@ test("an oversize reply finds its ST split across reads", () => {
   assert.deepEqual(reader.read("\x1b"), [], "a trailing Esc is kept whole")
   assert.equal(reader.flushDelay(), 250)
   assert.deepEqual(keyNames(reader.read("\\y")), ["char"])
+})
+
+test("an oversize reply with no terminator still gets a flush deadline", () => {
+  const reader = createKeyReader()
+  assert.deepEqual(reader.read("\x1b]" + "x".repeat(400)), [])
+  assert.equal(reader.flushDelay(), 250, "the discard ends at the sequence deadline")
+  assert.deepEqual(reader.flush(), [])
+  assert.deepEqual(keyNames(reader.read("y")), ["char"], "text after it is typed again")
+
+  const apc = createKeyReader()
+  assert.deepEqual(apc.read("\x1b_" + "G".repeat(5000)), [])
+  assert.equal(apc.flushDelay(), 250)
+  assert.deepEqual(apc.flush(), [])
+  const [stop] = apc.read("\x03")
+  assert.ok(stop && matchesShortcut(stop, "ctrl+c"), "Ctrl+C isn't swallowed after the deadline")
 })
 
 test("a flush ends an oversize reply's discard", () => {
