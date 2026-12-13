@@ -19,7 +19,7 @@ import {
   wheelSteps,
 } from "../behaviors/scroll.ts"
 import type { ListKeysProps } from "../behaviors/list-keys.ts"
-import { createTypeaheadState, typeaheadFind } from "../behaviors/typeahead.ts"
+import { createTypeaheadState, typeaheadFindIndex } from "../behaviors/typeahead.ts"
 import type { StyleInput } from "../cells/style.ts"
 import {
   type ChangeDetails,
@@ -83,7 +83,6 @@ const NONE: StyleInput = {}
 const NO_COLUMNS: readonly TableColumn[] = []
 const NO_ROWS: readonly TableRow[] = []
 const NO_ROW: TableRow = { value: "", cells: [] }
-const NO_STYLE: StyleInput = {}
 const NO_VALUES: readonly string[] = []
 
 /** The columns' widths in `columns` cells, `gap` cells apart. */
@@ -160,21 +159,39 @@ function createTable() {
       reveal: false,
       /** The row `Content` is drawing, so its `Item` finds its cells without a search. */
       drawing: NO_ROW,
+      /** The index the highlight was found at last, checked before searching `rows`. */
+      hint: -1,
     }),
     api: (context, state) => {
       const navigation = createNavigationState({ loop: context.props().loop ?? true })
       const typeahead = createTypeaheadState()
+      /** The rows' values, reused so a selection does not build a list per key. */
+      const rowValues: string[] = []
       function rows() {
         return context.props().rows ?? NO_ROWS
       }
-      // Where the last row looked for was: the highlight is found again without a search.
-      let known = -1
+      /** Where `value` is in `rows`, from the index it was found at last. */
       function indexOf(value: string) {
         const list = rows()
-        if (list[known]?.value !== value) {
-          known = list.findIndex((row) => row.value === value)
+        if (list[state.hint]?.value !== value) {
+          state.hint = list.findIndex((row) => row.value === value)
         }
-        return known
+        return state.hint
+      }
+      /** The rows' values in order, read from the rows themselves so changes in place show. */
+      function valuesOf() {
+        const list = rows()
+        rowValues.length = list.length
+        for (let index = 0; index < list.length; index++) {
+          rowValues[index] = list[index]?.value ?? ""
+        }
+        return rowValues
+      }
+      let searched: readonly TableRow[] = NO_ROWS
+      /** The label a row is matched by: its first cell, or its value. Reads `searched`. */
+      function labelAt(index: number) {
+        const row = searched[index]
+        return row?.cells[0] ?? row?.value ?? ""
       }
       function current() {
         return state.highlighted.get() || rows()[0]?.value || ""
@@ -219,7 +236,7 @@ function createTable() {
       }
       const selectionOptions: SelectionOptions = {
         mode: selectionMode,
-        values: () => rows().map((row) => row.value),
+        values: valuesOf,
         selected: selectedValues,
         has: isSelected,
         set: setSelectedValues,
@@ -260,14 +277,20 @@ function createTable() {
         }
         const list = rows()
         const at = current()
-        const moved = navigationMoveIndex(navigation, list.length, indexOf(at), key)
-        const value = moved === null ? undefined : list[moved]?.value
-        if (value !== undefined) {
-          if (key.shift && selectionMode() === "multiple") {
-            selectionExtendTo(selection, selectionOptions, value, key)
+        const from = indexOf(at)
+        const moved = navigationMoveIndex(navigation, list.length, from, key)
+        if (moved !== null) {
+          const value = list[moved]?.value
+          if (value !== undefined) {
+            if (key.shift && selectionMode() === "multiple") {
+              selectionExtendTo(selection, selectionOptions, value, key)
+            }
+            moveTo(value, "list-navigation", key)
+            if (current() === value) {
+              state.hint = moved
+            }
+            return true
           }
-          moveTo(value, "list-navigation", key)
-          return true
         }
         if (
           context.props().typeahead !== false &&
@@ -276,16 +299,19 @@ function createTable() {
           !key.ctrl &&
           !key.alt
         ) {
-          const labels = new Map(list.map((row) => [row.value, row.cells[0] ?? row.value]))
-          const found = typeaheadFind(
-            typeahead,
-            list.map((row) => row.value),
-            (item) => labels.get(item) ?? item,
-            at,
-            key,
-          )
-          if (found !== null) {
-            moveTo(found, "list-navigation", key)
+          searched = list
+          let found: number | null = null
+          try {
+            found = typeaheadFindIndex(typeahead, list.length, labelAt, from, key)
+          } finally {
+            searched = NO_ROWS
+          }
+          const row = found === null ? undefined : list[found]
+          if (found !== null && row !== undefined) {
+            moveTo(row.value, "list-navigation", key)
+            if (current() === row.value) {
+              state.hint = found
+            }
             return true
           }
         }
@@ -513,7 +539,7 @@ function createTable() {
             // custom body that wants parts of its own calls Item.
             // Resolve the style once, to the id `text` draws with, as the Item part did.
             const style = content.frame.styles.style(
-              instanceStyle(rowStyle(content, item.value), content.props.style ?? NO_STYLE),
+              instanceStyle(rowStyle(content, item.value), content.props.style ?? NONE),
             )
             const drawn = lineOf(content, item.cells, room)
             const padding = " ".repeat(Math.max(0, room - widthOf(drawn)))
