@@ -7,7 +7,9 @@ import type { Key } from "../terminal/keys.ts"
  * it. Call it from a part's `mouse` handler while it takes the press. `handler` gets each
  * report and returns whether it took it; the capture ends after the release reaches it.
  * Losing the terminal's focus ends it, and with `cancelOnEscape` Escape ends it before an
- * open dialog or the app sees the key. `onCancel` runs for either.
+ * open dialog or the app sees the key. `onCancel` runs for either and when a modal opens over the
+ * part; when a modal opens during an agent step whose policy doesn't reach the capture owner,
+ * `onRelease` runs instead of `onCancel`.
  * @experimental
  */
 function startCapture(
@@ -17,6 +19,7 @@ function startCapture(
 ): void {
   const root = frame.pointerRoot
   const onCancel = options?.onCancel
+  const onRelease = options?.onRelease
   const cancelOnEscape = options?.cancelOnEscape === true
   let active = true
   /** Whether an agent step may reach the component that owns the capture. */
@@ -25,9 +28,14 @@ function startCapture(
     return !check || (root !== "" && check(root))
   }
   const cancel = () => {
+    const mayCancel = allowed()
     active = false
     endCapture(frame)
-    onCancel?.()
+    if (mayCancel) {
+      onCancel?.()
+    } else {
+      onRelease?.()
+    }
   }
   frame.captureTrap = frame.pointerTrap
   frame.cancelPointer = cancel

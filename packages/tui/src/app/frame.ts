@@ -92,6 +92,12 @@ interface Focusable {
 interface PointerCaptureOptions {
   /** Runs when the terminal loses focus, or Escape cancels the capture. */
   onCancel?: () => void
+  /**
+   * Runs instead of `onCancel` when an agent step whose policy doesn't reach the component that
+   * owns the capture opens a modal over it. The owner forgets the interaction without rolling back
+   * what the user did.
+   */
+  onRelease?: () => void
   /** Whether Escape ends the capture first: a dialog behind it and the app never see the key. */
   cancelOnEscape?: boolean
 }
@@ -275,8 +281,10 @@ interface Frame {
   /** @internal The layers drawn this frame, in draw order: the last is on top. */
   layers: Layer[]
   /**
-   * @internal While an agent step runs, whether the component that owns a keys-first part may
-   * take a key. Null for the user's own keys.
+   * @internal While an agent step runs, whether a component may receive what the step does: a key
+   * for the owner of a keys-first part, or the end of a capture it holds. It holds for the whole
+   * step, so a custom action and the modal cleanup the step causes are judged by the same policy.
+   * Null for the user's own keys.
    */
   keysFirstAllowed: ((root: string) => boolean) | null
   /** @internal */

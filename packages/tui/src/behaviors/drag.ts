@@ -38,7 +38,9 @@ interface DragOptions {
 
 /**
  * A pointer drag over the whole frame, built on pointer capture: a press starts it, the pointer
- * keeps reporting after it leaves the part, and release or Escape ends it. It reuses one sample
+ * keeps reporting after it leaves the part, and release or Escape ends it. A modal that opens
+ * over the part cancels the drag via `onEnd` (or abandons it without `onEnd` when opened by an
+ * agent step whose policy doesn't reach the owner). It reuses one sample
  * object, so a move allocates nothing, and calls the caller's callbacks only.
  * @experimental
  */
@@ -82,6 +84,13 @@ function createDrag(options: DragOptions) {
       options.onEnd?.(target, canceled)
     }
     activeFrame?.releasePointer?.()
+    activeFrame = null
+  }
+
+  /** Forgets an unfinished drag whose capture the frame ended, keeping what it moved. */
+  function abandon() {
+    active = false
+    started = false
     activeFrame = null
   }
 
@@ -163,6 +172,7 @@ function createDrag(options: DragOptions) {
         {
           cancelOnEscape: options.cancelOnEscape === true,
           onCancel: () => finish(target, true),
+          onRelease: abandon,
         },
       )
       if (started && options.onStart?.(target) === false) {
