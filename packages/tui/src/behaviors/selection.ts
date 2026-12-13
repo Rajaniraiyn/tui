@@ -88,7 +88,7 @@ function matchesValues(left: readonly string[] | null, right: readonly string[])
   }
   return inOrder || sameValues(left, right)
 }
-/** The selection now, recording it as this state's when an owner echoed what it wrote last. */
+/** The selection now, recording it as this state's echo when an owner returned what it wrote last. */
 function observedSelection(state: SelectionState, options: SelectionOptions) {
   const selected = options.selected()
   if (matchesValues(state.last, selected)) {
@@ -222,7 +222,7 @@ function selectionExtendTo(
   const last = Math.max(start, end)
   const selectable = options.selectable
   const selected = observedSelection(state, options)
-  const own = matchesValues(state.last, selected) || matchesValues(state.confirmed, selected)
+  const own = matchesValues(state.confirmed, selected)
   const before = state.anchor !== "" && own ? state.base : selected
   const wanted = new Set<string>()
   for (let index = first; index <= last; index++) {

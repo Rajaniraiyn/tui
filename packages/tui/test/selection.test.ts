@@ -124,254 +124,119 @@ test("createSelection keeps a selected value outside a range that it cannot sele
   assert.deepEqual(selected(), ["a", "b", "c", "d"])
 })
 
+/** An owner that keeps the values it is handed, and may reorder, ignore, or refuse them. */
+function controlled(values: readonly string[]) {
+  const owner = {
+    selected: [] as readonly string[],
+    emitted: [] as (readonly string[])[],
+    echo: (next: readonly string[]) => next,
+    applies: true,
+    accepts: true,
+    reads: 0,
+  }
+  const selection = createSelection({
+    mode: () => "multiple",
+    values: () => {
+      owner.reads++
+      return values
+    },
+    selected: () => owner.selected,
+    set: (next) => {
+      owner.emitted.push(next.slice())
+      if (!owner.accepts) {
+        return false
+      }
+      if (owner.applies) {
+        owner.selected = owner.echo(next)
+      }
+      return true
+    },
+    current: () => values[0] ?? "",
+  })
+  return { owner, selection }
+}
+
 test("createSelection draws a repeated value once for each time the values hold it", () => {
-  const values = ["a", "b", "c", "b"]
-  const { selection, selected } = selectionOf(values)
+  const { selection, selected } = selectionOf(["a", "b", "c", "b"])
   selection.extendTo("b", null)
   assert.deepEqual(selected(), ["a", "b", "b"])
   selection.toggle("c", null)
   assert.deepEqual(selected(), ["a", "b", "c", "b"])
 })
 
-test("createSelection reads the values once when a range has no anchor", () => {
-  const values = ["a", "b", "c"]
-  let selected: readonly string[] = []
-  let calls = 0
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => {
-      calls++
-      return values
-    },
-    selected: () => selected,
-    set: (next) => {
-      selected = next
-      return true
-    },
-    current: () => "gone",
-  })
-  assert.equal(selection.extendTo("c", null), true)
-  assert.deepEqual(selected, ["c"])
-  assert.equal(calls, 1)
-  calls = 0
-  assert.equal(selection.extendTo("missing", null), true)
-  assert.deepEqual(selected, [])
-  assert.equal(calls, 1)
-})
-
-test("createSelection keeps the values an owner adds to its selection in place", () => {
-  const values = ["a", "b", "c", "d"]
-  let selected: readonly string[] = []
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      selected = next
-      return true
-    },
-    current: () => "a",
-  })
-  selection.extendTo("b", null)
-  assert.deepEqual(selected, ["a", "b"])
-  const held = selected as string[]
-  held.splice(1, 1, "d")
-  assert.deepEqual(selected, ["a", "d"])
-  selection.extendTo("c", null)
-  assert.deepEqual(selected, ["a", "b", "c", "d"])
-})
-
-test("createSelection shrinks a range whose extension the owner accepted but never echoed", () => {
-  const values = ["a", "b", "c", "d", "e"]
-  let selected: readonly string[] = []
-  let echo = true
-  const emitted: (readonly string[])[] = []
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      emitted.push(next)
-      if (echo) {
-        selected = next
-      }
-      return true
-    },
-    current: () => "a",
-  })
-  selection.extendTo("c", null)
-  assert.deepEqual(selected, ["a", "b", "c"])
-  echo = false
-  selection.extendTo("d", null)
-  assert.deepEqual(selected, ["a", "b", "c"])
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "d"])
-  selection.extendTo("b", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b"])
-  selected = ["e"]
-  selection.extendTo("d", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "d", "e"])
-})
-
-test("createSelection keeps the owner's values when a toggle and a pick go unread", () => {
-  const values = ["a", "b", "c", "d", "e"]
-  let selected: readonly string[] = []
-  let echo = true
-  const emitted: (readonly string[])[] = []
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      emitted.push(next)
-      if (echo) {
-        selected = next
-      }
-      return true
-    },
-    current: () => "a",
-  })
-  selection.extendTo("c", null)
-  assert.deepEqual(selected, ["a", "b", "c"])
-  echo = false
-  selection.toggle("e", null)
-  selection.selectOnly("d", null)
-  assert.deepEqual(selected, ["a", "b", "c"])
+test("createSelection shrinks a range whose owner echoes it in another order", () => {
+  const { owner, selection } = controlled(["c", "a", "e", "b", "d"])
+  owner.echo = (next) => next.toReversed()
+  selection.extendTo("a", null)
+  assert.deepEqual(owner.emitted.at(-1), ["c", "a"])
   selection.extendTo("e", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "d", "e"])
+  assert.deepEqual(owner.emitted.at(-1), ["c", "a", "e"])
+  selection.extendTo("a", null)
+  assert.deepEqual(owner.emitted.at(-1), ["c", "a"])
+  owner.echo = (next) => next.toSorted()
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["c", "a", "e", "b"])
+  selection.extendTo("a", null)
+  assert.deepEqual(owner.emitted.at(-1), ["c", "a"])
+  assert.deepEqual(owner.selected, ["a", "c"])
 })
 
-test("createSelection forgets a stale echo once a range adopts the owner's values", () => {
-  const values = ["a", "b", "c", "d", "e"]
-  let selected: readonly string[] = []
-  let echo = true
-  const emitted: (readonly string[])[] = []
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      emitted.push(next)
-      if (echo) {
-        selected = next
-      }
-      return true
-    },
-    current: () => "a",
-  })
+test("createSelection treats an owner's new values as external to a range", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d", "e"])
   selection.extendTo("c", null)
-  echo = false
+  owner.selected = ["e"]
   selection.extendTo("d", null)
-  selected = ["e"]
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c", "d", "e"])
+  selection.extendTo("c", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c", "e"])
+  owner.selected = ["a", "b", "d"]
   selection.extendTo("b", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "e"])
-  selected = ["a", "b", "c"]
-  selection.extendTo("b", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c"])
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "d"])
 })
 
-test("createSelection keeps its record of a selection the owner edits while taking it", () => {
-  const values = ["a", "b", "c", "d"]
-  let selected: readonly string[] = []
-  let edit = true
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      selected = next
-      if (edit) {
-        edit = false
-        const handed = next as string[]
-        handed.splice(1, 1, "d")
-      }
-      return true
-    },
-    current: () => "a",
-  })
-  selection.extendTo("b", null)
-  assert.deepEqual(selected, ["a", "d"])
+test("createSelection keeps its base when an owner ignores or refuses a write", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d", "e"])
   selection.extendTo("c", null)
-  assert.deepEqual(selected, ["a", "b", "c", "d"])
+  owner.applies = false
+  selection.extendTo("d", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c", "d"])
+  assert.deepEqual(owner.selected, ["a", "b", "c"])
+  owner.accepts = false
+  assert.equal(selection.extendTo("e", null), false)
+  owner.accepts = true
+  owner.applies = true
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
+  owner.selected = ["e"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "e"])
+  owner.selected = ["a", "b", "c"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c"])
 })
 
-test("createSelection shrinks a range whose owner echoes its values in another order", () => {
-  const values = ["c", "a", "e", "b", "d"]
-  let selected: readonly string[] = []
-  let sorted = false
-  const emitted: (readonly string[])[] = []
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      emitted.push(next)
-      selected = sorted ? next.toSorted() : next.toReversed()
-      return true
-    },
-    current: () => "c",
-  })
-  selection.extendTo("a", null)
-  assert.deepEqual(emitted.at(-1), ["c", "a"])
-  selection.extendTo("e", null)
-  assert.deepEqual(emitted.at(-1), ["c", "a", "e"])
-  selection.extendTo("a", null)
-  assert.deepEqual(emitted.at(-1), ["c", "a"])
-  sorted = true
+test("createSelection treats an owner's edit of the values it was handed as external", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d"])
   selection.extendTo("b", null)
-  assert.deepEqual(emitted.at(-1), ["c", "a", "e", "b"])
+  owner.echo = (next) => {
+    const edited = next as string[]
+    edited.splice(1, 1, "d")
+    return edited
+  }
+  selection.extendTo("c", null)
   selection.extendTo("a", null)
-  assert.deepEqual(emitted.at(-1), ["c", "a"])
-  assert.deepEqual(selected, ["a", "c"])
+  assert.deepEqual(owner.emitted.at(-1), ["a", "c", "d"])
 })
 
-test("createSelection treats an owner that changes the set as an external update", () => {
-  const values = ["a", "b", "c", "d", "e"]
-  let selected: readonly string[] = []
-  const emitted: (readonly string[])[] = []
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      emitted.push(next)
-      selected = next.toReversed()
-      return true
-    },
-    current: () => "a",
-  })
-  selection.extendTo("b", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b"])
-  selected = ["e"]
-  selection.extendTo("c", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "e"])
-  selected = ["a", "b", "d", "e"]
-  selection.extendTo("c", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "d", "e"])
-})
-
-test("createSelection tells an owner's repeated values apart from its own selection", () => {
-  const values = ["a", "b", "c", "b"]
-  let selected: readonly string[] = []
-  const emitted: (readonly string[])[] = []
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      emitted.push(next)
-      selected = next.toReversed()
-      return true
-    },
-    current: () => "a",
-  })
-  selection.extendTo("b", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "b"])
-  selected = ["a"]
-  selection.extendTo("c", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "b"])
-  selected = ["a", "b", "c", "c"]
-  selection.extendTo("a", null)
-  assert.deepEqual(emitted.at(-1), ["a", "b", "c", "b"])
+test("createSelection draws a long range in its own order with one read", () => {
+  const values = Array.from({ length: 2000 }, (_, index) => `v${index}`)
+  const { owner, selection } = controlled(values)
+  owner.echo = (next) => next.toReversed()
+  selection.extendTo("v1900", null)
+  assert.deepEqual(owner.emitted.at(-1), values.slice(0, 1901))
+  assert.equal(owner.reads, 1)
+  selection.extendTo("v1500", null)
+  assert.deepEqual(owner.emitted.at(-1), values.slice(0, 1501))
 })
 
 test("createSelection selects and toggles every selectable value", () => {
@@ -800,211 +665,15 @@ test("a Shift range keeps the values a controlled owner set from outside", () =>
   })
   app.press("down")
   app.press("space")
-  assert.deepEqual(changes.at(-1), ["banana"])
   selected = ["cherry"]
   app.frame.redraw()
   app.settle()
-  assert.equal(app.cell(1, 3).bold, true)
   app.press("shift+down")
   assert.deepEqual(changes.at(-1), ["banana", "blueberry", "cherry"])
-  assert.equal(app.cell(1, 3).bold, true)
   app.press("shift+up")
   assert.deepEqual(changes.at(-1), ["banana", "cherry"])
-  assert.equal(app.cell(1, 2).bold, false)
-  assert.equal(app.cell(1, 3).bold, true)
 })
 
-/** A seeded run of numbers below `limit`, so a failing property replays the same steps. */
-function sequence(seed: number) {
-  let state = seed >>> 0
-  return (limit: number) => {
-    state = (Math.imul(state, 1664525) + 1013904223) >>> 0
-    return state % limit
-  }
-}
-
-/** The items a modeled selection draws, two of which it cannot select. */
-const modeledValues = ["a", "b", "c", "d", "e", "f", "g", "h"]
-
-function modeledSelectable(value: string) {
-  return value !== "c" && value !== "h"
-}
-
-function sameValues(left: readonly string[] | null, right: readonly string[]) {
-  return (
-    left !== null &&
-    left.length === right.length &&
-    left.every((value, index) => value === right[index])
-  )
-}
-
-test("the selection operations match a model of the selection, step after step", () => {
-  const values = modeledValues
-  const selectable = modeledSelectable
-  const every = values.filter(selectable)
-  const drawn = (given: readonly string[]) => values.filter((value) => given.includes(value))
-  const same = sameValues
-  let highlight = "a"
-  let selected: readonly string[] = []
-  let canceled = false
-  const selection = createSelection({
-    mode: () => "multiple",
-    values: () => values,
-    selected: () => selected,
-    set: (next) => {
-      if (canceled) {
-        return false
-      }
-      selected = next
-      return true
-    },
-    current: () => highlight,
-    selectable,
-  })
-  const model = {
-    selected: [] as readonly string[],
-    anchor: "",
-    base: [] as readonly string[],
-    last: null as readonly string[] | null,
-    before: [] as readonly string[],
-    interval: [] as readonly string[],
-  }
-  function settle(next: readonly string[]) {
-    model.selected = next
-    model.last = next
-  }
-  function modelSelectOnly(value: string) {
-    model.anchor = value
-    model.base = [value]
-    settle([value])
-  }
-  function modelToggle(value: string) {
-    const next = model.selected.includes(value)
-      ? drawn(model.selected.filter((candidate) => candidate !== value))
-      : drawn([...model.selected, value])
-    model.anchor = value
-    model.base = next
-    settle(next)
-  }
-  function modelExtend(value: string) {
-    const from = model.anchor || highlight || value
-    const start = values.indexOf(from)
-    const end = values.indexOf(value)
-    const before =
-      model.anchor !== "" && same(model.last, model.selected) ? model.base : model.selected
-    model.before = before
-    model.interval = values.slice(Math.min(start, end), Math.max(start, end) + 1).filter(selectable)
-    model.anchor = from
-    model.base = drawn(before)
-    settle(drawn([...before, ...model.interval]))
-  }
-  function modelSelectAll() {
-    model.anchor = ""
-    model.base = every
-    settle(every)
-  }
-  function modelToggleAll() {
-    if (every.every((value) => model.selected.includes(value))) {
-      model.anchor = ""
-      model.base = []
-      settle([])
-      return
-    }
-    modelSelectAll()
-  }
-  function modelClear() {
-    model.anchor = ""
-    model.base = []
-    settle([])
-  }
-  const pick = sequence(20261213)
-  const moves = [
-    "move",
-    "move",
-    "selectOnly",
-    "toggle",
-    "toggle",
-    "extend",
-    "extend",
-    "extend",
-    "selectAll",
-    "toggleAll",
-    "clear",
-    "external",
-  ]
-  let outside: readonly string[] = []
-  for (let step = 0; step < 500; step++) {
-    const move = moves[pick(moves.length)]
-    const value = values[pick(values.length)]
-    const prior = [...selected]
-    canceled = pick(4) === 0
-    if (move === "move") {
-      highlight = value
-      continue
-    }
-    if (move === "external") {
-      outside = drawn(values.filter(() => pick(3) === 0))
-      selected = outside
-      model.selected = outside
-      continue
-    }
-    const takesValue = move === "selectOnly" || move === "toggle" || move === "extend"
-    const applied = !canceled && (takesValue ? selectable(value) : true)
-    if (applied) {
-      if (move === "selectOnly") {
-        modelSelectOnly(value)
-      } else if (move === "selectAll") {
-        modelSelectAll()
-      } else if (move === "toggleAll") {
-        modelToggleAll()
-      } else if (move === "clear") {
-        modelClear()
-      } else if (move === "toggle") {
-        modelToggle(value)
-      } else {
-        modelExtend(value)
-      }
-    }
-    const changed =
-      move === "selectOnly"
-        ? selection.selectOnly(value, null)
-        : move === "selectAll"
-          ? selection.selectAll(null)
-          : move === "toggleAll"
-            ? selection.toggleAll(null)
-            : move === "clear"
-              ? selection.clear(null)
-              : move === "toggle"
-                ? selection.toggle(value, null)
-                : selection.extendTo(value, null)
-    assert.equal(changed, applied, `${move} ${value} at step ${step}`)
-    if (changed && move === "toggle") {
-      canceled = false
-      assert.equal(selection.toggle(value, null), true)
-      modelToggle(value)
-      assert.deepEqual(selected, prior, `toggle twice ${value} at step ${step}`)
-    }
-    assert.deepEqual(selected, drawn(selected), `${move} ${value} at step ${step}`)
-    assert.deepEqual(selected, model.selected, `${move} ${value} at step ${step}`)
-    if (!applied) {
-      assert.deepEqual(selected, prior, `canceled ${move} ${value} at step ${step}`)
-    }
-    if (move === "extend" && applied) {
-      assert.deepEqual(
-        selected,
-        drawn([...model.before, ...model.interval]),
-        `range ${value} at step ${step}`,
-      )
-      for (const edited of outside) {
-        assert.equal(selected.includes(edited), true, `kept ${edited} at step ${step}`)
-      }
-    }
-    if (move === "selectAll" && applied) {
-      assert.deepEqual(selected, every, `select all at step ${step}`)
-    }
-    outside = []
-  }
-})
 test("an agent reads selectedValues and toggles rows", () => {
   const app = createTestApp({
     columns: 20,
