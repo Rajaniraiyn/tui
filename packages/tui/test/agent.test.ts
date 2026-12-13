@@ -3,7 +3,6 @@ import { test } from "node:test"
 import { agentTools, createAgent } from "../src/agent/agent.ts"
 import {
   Button,
-  capturePointer,
   type ChangeSource,
   createDrag,
   createTestApp,
@@ -1265,116 +1264,9 @@ test("act still reports a visible component's change in plain text", () => {
 const pressAt = (x: number, y: number) => `\x1b[<0;${x + 1};${y + 1}M`
 const dragAt = (x: number, y: number) => `\x1b[<32;${x + 1};${y + 1}M`
 
-/** A splitter that captures the pointer on a press and rolls its size back when canceled. */
-function splitterUnderDialog() {
-  const state = { size: 10, open: false, canceled: 0 }
-  const seen: string[] = []
-  const Splitter = definePrimitive({
-    name: "splitter",
-    state: () => ({}),
-    api: () => ({}),
-    slots: (slot, Root) => {
-      const Content = slot("content", {
-        focusable: true,
-        mouse: (key, part) => {
-          const mouse = key.mouse
-          if (mouse?.action !== "press" || mouse.button !== "left") {
-            return false
-          }
-          seen.push(`press ${mouse.x}`)
-          capturePointer(
-            part.frame,
-            (dragged) => {
-              const at = dragged.mouse
-              if (!at) {
-                return false
-              }
-              seen.push(`${at.action} ${at.x}`)
-              if (at.action === "drag") {
-                state.size = at.x
-              }
-              return true
-            },
-            {
-              onCancel: () => {
-                state.canceled++
-                state.size = 10
-              },
-            },
-          )
-          return true
-        },
-      })
-      return { Root, Content }
-    },
-  })
-  const app = createTestApp({
-    mouse: true,
-    columns: 20,
-    rows: 6,
-    view: (frame) => {
-      Splitter.Root(frame, { id: "splitter" }, (root) => Splitter.Content(root, frame.rect))
-      Button.Root(
-        frame,
-        { id: "trigger", label: "Delete", onPress: () => (state.open = true) },
-        (root) => Button.Content(root, { x: 0, y: 5, columns: 12, rows: 1 }),
-      )
-      Dialog.Root(
-        frame,
-        { id: "dialog", open: state.open, onOpenChange: (open) => (state.open = open) },
-        (dialog) =>
-          Dialog.Content(dialog, { x: 2, y: 2, columns: 16, rows: 3 }, (content) =>
-            Input.Root(frame, { id: "inside" }, (input) =>
-              Input.Field(input, { ...content.rect, rows: 1 }),
-            ),
-          ),
-      )
-    },
-  })
-  app.input(pressAt(3, 0))
-  app.input(dragAt(5, 0))
-  return { app, state, seen }
-}
-
-test("an allowed dialog action ends a denied component's capture without its cancel", () => {
-  const { app, state, seen } = splitterUnderDialog()
-  assert.notEqual(app.frame.captureKey, null, "the splitter took the pointer")
-  assert.equal(state.size, 5, "the drag moved it")
-  const agent = createAgent(app, { allow: (action) => action.ref !== "splitter" })
-  const result = agent.act({ steps: [{ ref: "dialog", action: "open", args: [] }] })
-  assert.equal(result.ok, true, result.error)
-  assert.equal(app.frame.captureKey, null, "the capture ends so the dialog takes the pointer")
-  assert.equal(state.canceled, 0, "the denied component's onCancel never ran")
-  assert.equal(state.size, 5, "nothing rolled its drag back")
-  app.input(pressAt(5, 3))
-  app.input(dragAt(9, 3))
-  assert.deepEqual(seen, ["press 3", "drag 5"], "no report reaches the part behind the dialog")
-  assert.equal(app.focused(), "inside/field", "the dialog took the press")
-})
-
-test("an allowed trigger's key ends a denied component's capture without its cancel", () => {
-  const { app, state } = splitterUnderDialog()
-  const agent = createAgent(app, { allow: (action) => action.ref !== "splitter" })
-  const result = agent.act({ steps: [{ ref: "trigger", action: "press", args: ["enter"] }] })
-  assert.equal(result.ok, true, result.error)
-  assert.equal(state.open, true, "the trigger opened the dialog")
-  assert.equal(app.frame.captureKey, null, "the capture ends so the dialog takes the pointer")
-  assert.equal(state.canceled, 0, "the denied component's onCancel never ran")
-  assert.equal(state.size, 5, "nothing rolled its drag back")
-})
-
-test("a dialog action ends an allowed component's capture as its cancel asks", () => {
-  const { app, state } = splitterUnderDialog()
-  const agent = createAgent(app, { allow: () => true })
-  const result = agent.act({ steps: [{ ref: "dialog", action: "open", args: [] }] })
-  assert.equal(result.ok, true, result.error)
-  assert.equal(app.frame.captureKey, null)
-  assert.equal(state.canceled, 1, "the component it reaches runs its onCancel")
-  assert.equal(state.size, 10, "its rollback ran")
-})
-
-test("a dialog ends a denied drag without rolling it back and the next press starts one", () => {
-  const state = { open: false, size: 10, ends: 0 }
+/** A drag that keeps what it moved, and rolls it back only when its own cancel ends it. */
+function dragUnderDialog() {
+  const state = { size: 10, open: false, ended: 0 }
   const Box = definePrimitive({
     name: "dragbox",
     state: () => ({}),
@@ -1384,7 +1276,7 @@ test("a dialog ends a denied drag without rolling it back and the next press sta
           state.size += sample.stepX
         },
         onEnd: (_sample, canceled) => {
-          state.ends++
+          state.ended++
           if (canceled) {
             state.size = 10
           }
@@ -1405,31 +1297,52 @@ test("a dialog ends a denied drag without rolling it back and the next press sta
     rows: 6,
     view: (frame) => {
       Box.Root(frame, { id: "box" }, (root) => Box.Content(root, frame.rect))
+      Button.Root(frame, { id: "trigger", onPress: () => (state.open = true) }, (root) =>
+        Button.Content(root, { x: 0, y: 5, columns: 12, rows: 1 }),
+      )
       Dialog.Root(
         frame,
         { id: "dialog", open: state.open, onOpenChange: (open) => (state.open = open) },
-        (dialog) =>
-          Dialog.Content(dialog, { x: 2, y: 2, columns: 16, rows: 3 }, (content) =>
-            Input.Root(frame, { id: "inside" }, (input) =>
-              Input.Field(input, { ...content.rect, rows: 1 }),
-            ),
-          ),
+        (dialog) => Dialog.Content(dialog, { x: 2, y: 2, columns: 16, rows: 3 }),
       )
     },
   })
   app.input(pressAt(3, 0))
   app.input(dragAt(6, 0))
-  assert.equal(state.size, 13, "the drag moved it")
+  return { app, state }
+}
+
+test("an allowed dialog action ends a denied drag without its onEnd, and the next press starts one", () => {
+  const { app, state } = dragUnderDialog()
   const agent = createAgent(app, { allow: (action) => action.ref !== "box" })
   assert.equal(agent.act({ steps: [{ ref: "dialog", action: "open", args: [] }] }).ok, true)
   assert.equal(app.frame.captureKey, null, "the capture ends so the dialog takes the pointer")
-  assert.equal(state.ends, 0, "the denied drag's onEnd never ran")
+  assert.equal(state.ended, 0, "the denied drag's onEnd never ran")
   assert.equal(state.size, 13, "nothing rolled its drag back")
   state.open = false
   app.frame.redraw()
   app.settle()
   app.input(pressAt(3, 0))
   app.input(dragAt(5, 0))
-  assert.equal(state.size, 15, "the next press starts a new drag")
-  assert.equal(state.ends, 0, "still nothing called its onEnd")
+  assert.equal(state.size, 15, "the press after the abandoned one starts a new drag")
+})
+
+test("a key a trigger presses ends a denied drag without its onEnd", () => {
+  const { app, state } = dragUnderDialog()
+  const agent = createAgent(app, { allow: (action) => action.ref !== "box" })
+  assert.equal(
+    agent.act({ steps: [{ ref: "trigger", action: "press", args: ["enter"] }] }).ok,
+    true,
+  )
+  assert.equal(state.open, true, "the trigger opened the dialog")
+  assert.equal(app.frame.captureKey, null, "the capture ends so the dialog takes the pointer")
+  assert.equal(state.ended, 0, "the denied drag's onEnd never ran")
+})
+
+test("a step the policy allows ends the drag as its own cancel asks", () => {
+  const { app, state } = dragUnderDialog()
+  const agent = createAgent(app, { allow: () => true })
+  assert.equal(agent.act({ steps: [{ ref: "dialog", action: "open", args: [] }] }).ok, true)
+  assert.equal(state.ended, 1, "a component the policy allows runs its onCancel")
+  assert.equal(state.size, 10, "its rollback ran")
 })

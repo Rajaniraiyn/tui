@@ -43,12 +43,7 @@ function escapeKey(): Key {
 }
 
 function fakeFrame() {
-  const frame = {
-    captureKey: null,
-    pointerRoot: "",
-    pointer: { x: -1, y: -1 },
-    regions: [],
-  } as unknown as Frame
+  const frame = { captureKey: null, pointerRoot: "", pointer: { x: -1, y: -1 } } as unknown as Frame
   return {
     frame,
     move(key: Key) {

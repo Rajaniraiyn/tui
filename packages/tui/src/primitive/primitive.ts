@@ -272,8 +272,6 @@ interface Part<State, Api, Props> {
   label: string
   /** @internal */
   core: Core<Props>
-  /** @internal */
-  trapped: boolean
   /** @internal The names of the parts drawn inside this one in this frame. */
   drew: string[]
 }
@@ -611,9 +609,12 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
       value: "",
       label: "",
       core,
-      trapped: frame.trap !== "",
       drew: [],
     }
+    const focusables = frame.focusables.length
+    const regions = frame.regions.length
+    const layers = frame.layers.length
+    const agents = frame.agents.length
     const agent = definition.agent
     if (agent && props.agent !== "hidden") {
       frame.agents.push({
@@ -624,7 +625,18 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
         describe: () => agent(root),
       })
     }
-    body(root)
+    let completed = false
+    try {
+      body(root)
+      completed = true
+    } finally {
+      if (!completed) {
+        frame.focusables.length = focusables
+        frame.regions.length = regions
+        frame.layers.length = layers
+        frame.agents.length = agents
+      }
+    }
   }
 
   function part(name: string, options: PartOptions<State, Api, Props>) {
@@ -637,7 +649,6 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
         overlay &&
         (settings === null ||
           (settings.modalRule ? settings.modalRule() : settings.modal !== false))
-      const trapped = parent.trapped || modal
       const current: Part<State, Api, Props> = {
         frame,
         rect,
@@ -654,7 +665,6 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
         value: item.value,
         label: item.label || item.value,
         core,
-        trapped,
         drew: [],
       }
       if (options.present && !options.present(current)) {
@@ -665,6 +675,13 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
       const previousBlocked = frame.blocked
       const previousKeys = frame.keysHandler
       const previousKeysOwner = frame.keysHandlerOwner
+      const outerKeys = modal ? null : previousKeys
+      const outerOwner = outerKeys ? previousKeysOwner : ""
+      const focusables = frame.focusables.length
+      const regions = frame.regions.length
+      const layers = frame.layers.length
+      const agents = frame.agents.length
+      let completed = false
       if (modal) {
         frame.trap = focusId
       }
@@ -737,8 +754,8 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
             contains: settings?.contains ?? null,
             keysFirst: first ? (key: Key) => first(key, current) : null,
             keysFirstOwner: first ? core.id : "",
-            keys: ownsKeys ? keys : previousKeys,
-            keysOwner: ownsKeys ? core.id : previousKeys ? previousKeysOwner : "",
+            keys: ownsKeys ? keys : outerKeys,
+            keysOwner: ownsKeys ? core.id : outerOwner,
             onEscape: escape ? (key: Key) => escape(key, current) : null,
             onEscapeOwner: escape ? core.id : "",
             onOutsidePress: outsidePress ? (key: Key) => outsidePress(key, current) : null,
@@ -766,7 +783,7 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
               root: core.id,
               trap: frame.trap,
               disabled: blocked,
-              keys: ownsKeys ? keys : previousKeys,
+              keys: ownsKeys ? keys : outerKeys,
               press: press ? (key) => press(current, key) : null,
               mouse: mouse ? (key) => mouse(key, current) : null,
               wheel: wheel ? (key) => wheel(key, current) : null,
@@ -780,8 +797,8 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
           paint(frame, rect, parent.props.style ?? NO_STYLE)
         }
         frame.blocked = blocked
-        frame.keysHandler = ownsKeys ? keys : previousKeys
-        frame.keysHandlerOwner = ownsKeys ? core.id : previousKeysOwner
+        frame.keysHandler = ownsKeys ? keys : outerKeys
+        frame.keysHandlerOwner = ownsKeys ? core.id : outerOwner
         if (options.decorate) {
           current.rect = options.decorate(current)
         }
@@ -790,12 +807,19 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
         } else if (options.draw) {
           options.draw(current)
         }
+        completed = true
       } finally {
         frame.trap = previousTrap
         frame.owner = previousOwner
         frame.blocked = previousBlocked
         frame.keysHandler = previousKeys
         frame.keysHandlerOwner = previousKeysOwner
+        if (!completed) {
+          frame.focusables.length = focusables
+          frame.regions.length = regions
+          frame.layers.length = layers
+          frame.agents.length = agents
+        }
       }
     }
     return draw

@@ -358,14 +358,14 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
 
   /**
    * Ends the pointer capture when the modal layer open now doesn't hold the part that started
-   * it, as an inner dialog does, and says whether a capture still runs.
+   * it, as an inner dialog does, and returns the capture that still runs.
    */
   function endTrappedCapture() {
     if (frame.captureKey !== null && !reachable(frame.captureTrap)) {
       frame.cancelPointer?.()
       frame.redraw()
     }
-    return frame.captureKey !== null
+    return frame.captureKey
   }
 
   /**
@@ -835,8 +835,8 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
       // The terminal's background: kept, and passed on for an app that asked for its own use.
       setBackground(backgroundFrom(item.text))
     }
-    const capture = frame.captureKey
-    if (capture !== null && endTrappedCapture()) {
+    const capture = endTrappedCapture()
+    if (capture !== null) {
       // A capture only takes drags, moves and releases; a press or the wheel still reaches the
       // part under the pointer, so a scroll area keeps scrolling and a press still focuses.
       const result = capture(item)

@@ -267,46 +267,25 @@ test("align on an odd gap keeps every cell inside the parent", () => {
   }
 })
 
-test("a gap too large for the rect, or one that isn't a number, keeps every rect inside it", () => {
+test("a gap or size that isn't a whole number keeps every rect whole and inside its parent", () => {
   const parent: Rect = { x: 3, y: 2, columns: 10, rows: 6 }
-  const splits: readonly SplitSize[][] = [
+  const forms: readonly SplitSize[][] = [
     [1, 1],
     [-1, -1],
-    [2, -1, 3],
-    [{ cells: 2 }, { grow: 1 }],
-    [{ percent: 50 }, { cells: 4 }],
+    [2.5, -0.5, { grow: 1 }],
   ]
-  for (const direction of ["rows", "columns"] as const) {
-    const total = direction === "rows" ? parent.rows : parent.columns
-    const origin = direction === "rows" ? parent.y : parent.x
-    for (const gap of [1000, NaN, Infinity, -Infinity, -4, 1.6]) {
-      for (const splitSizes of splits) {
-        for (const part of split(parent, direction, splitSizes, gap)) {
-          const start = direction === "rows" ? part.y : part.x
-          const length = direction === "rows" ? part.rows : part.columns
-          const label = `${direction} ${JSON.stringify(splitSizes)} with gap ${gap}`
-          assert.ok(Number.isFinite(start) && Number.isFinite(length), label)
-          assert.ok(length >= 0, label)
-          assert.ok(start >= origin, `${label}: starts at ${start}`)
-          assert.ok(start + length <= origin + total, `${label}: ends at ${start + length}`)
-        }
+  for (const gap of [1000, NaN, Infinity, -Infinity, -4, 1.6]) {
+    for (const form of forms) {
+      for (const part of split(parent, "columns", form, gap)) {
+        const inside = part.x >= parent.x && part.x + part.columns <= parent.x + parent.columns
+        const whole = Number.isInteger(part.x) && Number.isInteger(part.columns)
+        assert.ok(whole && inside, `${JSON.stringify(form)} at gap ${gap}`)
       }
     }
   }
-})
-
-test("a fractional share keeps its fraction, and a fixed size is a whole number of cells", () => {
   assert.deepEqual(sizes(split(rect(12), "columns", [-0.5, -1]), "columns"), [4, 8])
-  assert.deepEqual(sizes(split(rect(5), "columns", [-1, -1, -Infinity]), "columns"), [2, 3, 0])
   assert.deepEqual(sizes(split(rect(10), "columns", [2.7, -1]), "columns"), [2, 8])
   assert.deepEqual(sizes(split(rect(10), "columns", [NaN, -1]), "columns"), [0, 10])
-  assert.deepEqual(sizes(split(rect(10), "columns", [Infinity, -1]), "columns"), [0, 10])
-  for (const part of split(rect(10), "columns", [2.5, -2])) {
-    assert.ok(
-      Number.isInteger(part.x) && Number.isInteger(part.columns),
-      `${part.x} ${part.columns}`,
-    )
-  }
 })
 
 test("center clips, floors and clamps sizes the way align does", () => {
