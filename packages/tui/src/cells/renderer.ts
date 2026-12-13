@@ -224,24 +224,34 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   // The shape the terminal's cursor was last asked for, as a DECSCUSR number: 0 for its own.
   let shape = 0
 
-  /** Writes a change of the cursor's shape: `CSI Ps SP q`, only when it changed. */
-  function setShape(code: number) {
-    if (code === shape) {
-      return
-    }
-    shape = code
-    writeAscii(out, "\x1b[")
-    writeNumber(out, code)
-    writeAscii(out, " q")
-  }
-
-  /** Appends the bytes that give a shape the app set back, if it set one. */
+  /** Gives back a shape the app set, if it set one. */
   function resetShape() {
     if (shape === 0) {
       return
     }
     shape = 0
     writeAscii(out, CURSOR_DEFAULT)
+  }
+
+  /**
+   * The bytes that change the cursor's shape to the one `cursor` asks for, or none when the
+   * terminal already has it. The app writes them before the frame, so a frame's own bytes carry no
+   * cursor work.
+   */
+  function shapeBytes(cursor: Cursor | null) {
+    if (!cursor) {
+      return new Uint8Array(0)
+    }
+    const code = shapeOf(cursor)
+    if (code === shape) {
+      return new Uint8Array(0)
+    }
+    shape = code
+    out.length = 0
+    writeAscii(out, "\x1b[")
+    writeNumber(out, code)
+    writeAscii(out, " q")
+    return out.bytes.subarray(0, out.length)
   }
 
   function color(value: number, background: boolean) {
@@ -571,7 +581,6 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     }
     endLink()
     if (cursor) {
-      setShape(shapeOf(cursor))
       moveTo(cursor.x | 0, cursor.y | 0)
       writeAscii(out, "\x1b[?25h")
     }
@@ -681,7 +690,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     previous = null
   }
 
-  return { invalidate, leave, render, resize, shapeReset }
+  return { invalidate, leave, render, resize, shapeBytes, shapeReset }
 }
 
 /**
