@@ -18,6 +18,7 @@ import { createTestApp } from "../src/app/app.ts"
 import { listExamples } from "../src/cli/examples.ts"
 import { examplesDirectory } from "../src/cli/files.ts"
 import { createLauncher, runLauncher } from "../src/cli/launcher.ts"
+import { restoreBytes } from "../src/cli/run-native.ts"
 
 const here = dirname(fileURLToPath(import.meta.url))
 const packageRoot = resolve(here, "..")
@@ -114,6 +115,11 @@ test("init writes app.ts and package.json", () => {
   assert.equal(manifest.dependencies?.tui, `^${packageVersion}`)
   assert.equal(manifest.devDependencies?.scriptc, "0.5.2")
   assert.match(result.stdout, /npm install/)
+})
+
+test("the parent's restore gives a stopped app's cursor shape back", () => {
+  assert.equal(restoreBytes(true), restoreBytes(false) + "\x1b[0 q", "the shape reset ends it")
+  assert.equal(restoreBytes(false).includes(" q"), false, "a child that restored itself needs none")
 })
 
 test("init refuses to overwrite an existing file", () => {

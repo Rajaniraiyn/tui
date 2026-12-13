@@ -94,6 +94,17 @@ interface AppOptions {
    */
   heldKeys?: boolean
   /**
+   * Calls `onFocusChange` when the window gets or loses the focus, as a terminal reports it while
+   * the mouse is on: `true` for focus, `false` for blur. An app that shows another program's
+   * screen can pass the report on to it.
+   */
+  onFocusChange?: (focused: boolean) => void
+  /**
+   * How long the key reader holds a partial escape sequence: `escapeDelay` for a lone Esc, and
+   * `sequenceDelay` for an unfinished one. `createKeyReader`'s defaults: 25 ms and 250 ms.
+   */
+  keyDelays?: KeyReaderOptions
+  /**
    * How much of the mouse the app takes on the alternate screen.
    *
    * `true` takes all of it: a click focuses the part under it and presses an item, and
@@ -644,9 +655,11 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
   function track(item: Key) {
     if (item.name === "blur") {
       held.clear()
+      options.onFocusChange?.(false)
       return true
     }
     if (item.name === "focus") {
+      options.onFocusChange?.(true)
       return true
     }
     if (item.event === "release") {
@@ -1239,6 +1252,7 @@ function runApp(options: AppOptions) {
     inline,
     plain,
     keyEvents: options.heldKeys ?? false,
+    keyDelays: options.keyDelays,
     mouse: inline ? false : (options.mouse ?? false),
     onSignal: options.onSignal,
     onSignalStart: halt,
@@ -1258,7 +1272,7 @@ function runApp(options: AppOptions) {
       loop.frame.redraw()
       paint()
     },
-    onRestore: () => (inline ? renderer.leave() : new Uint8Array(0)),
+    onRestore: () => (inline ? renderer.leave() : renderer.shapeReset()),
     onResume: () => {
       renderer.invalidate()
       loop.frame.redraw()
@@ -1324,8 +1338,6 @@ function createTestApp(
     graphics?: boolean
     /** The terminal's background as `#rrggbb`, as a terminal that says what it is would. */
     background?: string
-    /** How long a partial escape sequence is held: `escapeDelay` and `sequenceDelay` in ms. */
-    keyDelays?: KeyReaderOptions
     /** One cell's size in device pixels, as the terminal would report it. */
     cellSize?: PixelSize
     /** The screen's size in device pixels, as the terminal would report it. */

@@ -1,4 +1,6 @@
 import type { NoThrow } from "@scriptc/types"
+import type { Cursor } from "../app/frame.ts"
+import { CURSOR_DEFAULT } from "../terminal/terminal.ts"
 import { type Cells, CLUSTER, createCells, rowText } from "./cells.ts"
 import {
   BOLD,
@@ -308,6 +310,17 @@ function lastChanged(next: Cells, before: Cells, start: number, end: number, fir
   return last - start
 }
 
+/** A cursor's shape as the DECSCUSR number a terminal takes: 1 to 6, or 0 for the terminal's own. */
+function shapeOf(cursor: Cursor) {
+  const named = cursor.shape
+  if (!named) {
+    return 0
+  }
+  // Odd numbers blink, and the shape picks each pair: block, underline, bar.
+  const steady = cursor.blink === false ? 1 : 0
+  return (named === "block" ? 1 : named === "underline" ? 3 : 5) + steady
+}
+
 /**
  * Turns frames of cells into what the terminal needs to show them: after the first, only the
  * cells that changed, inside synchronized output so a frame never shows half drawn. The bytes it
@@ -328,6 +341,28 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   let cursorY = inline ? 0 : -1
   let frameColumns = 0
   let frameRows = 0
+  // The shape the terminal's cursor was last asked for, as a DECSCUSR number: 0 for its own.
+  let shape = 0
+
+  /** Writes a change of the cursor's shape: `CSI Ps SP q`, only when it changed. */
+  function setShape(code: number) {
+    if (code === shape) {
+      return
+    }
+    shape = code
+    writeAscii(out, "\x1b[")
+    writeNumber(out, code)
+    writeAscii(out, " q")
+  }
+
+  /** Appends the bytes that give a shape the app set back, if it set one. */
+  function resetShape() {
+    if (shape === 0) {
+      return
+    }
+    shape = 0
+    writeAscii(out, CURSOR_DEFAULT)
+  }
 
   function color(value: number, background: boolean) {
     if (value === DEFAULT_COLOR || colors === "none") {
@@ -581,7 +616,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
    * The bytes that turn the terminal's screen into `next`, with the cursor at `cursor` (shown)
    * or hidden.
    */
-  function render(next: Cells, cursor: { x: number; y: number } | null = null) {
+  function render(next: Cells, cursor: Cursor | null = null) {
     if (plain) {
       return plainFrame(next)
     }
@@ -607,6 +642,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     }
     endLink()
     if (cursor) {
+      setShape(shapeOf(cursor))
       moveTo(cursor.x, cursor.y)
       writeAscii(out, "\x1b[?25h")
     }
@@ -659,6 +695,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     }
     out.length = 0
     endLink()
+    resetShape()
     let rows = 0
     if (previous !== null) {
       for (let y = previous.rows - 1; y >= 0 && rows === 0; y--) {
@@ -691,6 +728,19 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   }
 
   /**
+   * The bytes that give back a cursor shape the app set, for a fullscreen screen that `leave`
+   * doesn't end itself. Empty when no shape was set.
+   */
+  function shapeReset() {
+    if (shape === 0) {
+      return new Uint8Array(0)
+    }
+    out.length = 0
+    resetShape()
+    return out.bytes.subarray(0, out.length)
+  }
+
+  /**
    * After the terminal changed size: draws everything next time. Inline, it also works out
    * where the frame starts now, as a terminal that wraps its lines again at the new width has
    * moved them: each row longer than the new width takes more rows.
@@ -710,7 +760,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     previous = null
   }
 
-  return { invalidate, leave, render, resize }
+  return { invalidate, leave, render, resize, shapeReset }
 }
 
 /**
