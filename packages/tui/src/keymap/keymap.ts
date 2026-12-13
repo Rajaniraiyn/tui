@@ -195,7 +195,7 @@ function createKeymap(input: readonly KeyBinding[] | KeymapOptions): Keymap {
     return next.shortcuts
   }
 
-  function scan(key: Key, name: string | undefined) {
+  function scan(key: Key, name: string | undefined, scope?: string | readonly string[]) {
     for (let i = 0; i < bindings.length; i++) {
       const binding = bindings[i]
       if (binding.scope !== name) {
@@ -205,7 +205,10 @@ function createKeymap(input: readonly KeyBinding[] | KeymapOptions): Keymap {
         continue
       }
       if (binding.when && !binding.when()) {
-        if (name !== undefined && !isScopeEnabled(name)) {
+        if (
+          name !== undefined &&
+          (!isScopeEnabled(name) || (Array.isArray(scope) && scope.indexOf(name) < 0))
+        ) {
           return null
         }
         continue
@@ -222,7 +225,7 @@ function createKeymap(input: readonly KeyBinding[] | KeymapOptions): Keymap {
     if (scope !== undefined) {
       for (let i = 0; i < (typeof scope === "string" ? 1 : scope.length); i++) {
         const name = typeof scope === "string" ? scope : scope[i]
-        const action = isScopeEnabled(name) ? scan(key, name) : null
+        const action = isScopeEnabled(name) ? scan(key, name, scope) : null
         if (action !== null) {
           return action
         }

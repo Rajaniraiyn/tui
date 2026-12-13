@@ -279,6 +279,21 @@ test("when runs with its binding as this, and a false falls through", () => {
     { keys: "ctrl+k", action: "global" },
   ])
   assert.equal(scoped.handle(ctrlK, "editor"), "global")
+  const scopes = ["editor"]
+  const mutated = createKeymap([
+    {
+      keys: "ctrl+k",
+      action: "first-scoped",
+      scope: "editor",
+      when: () => {
+        scopes.length = 0
+        return false
+      },
+    },
+    { keys: "ctrl+k", action: "second-scoped", scope: "editor" },
+    { keys: "ctrl+k", action: "global" },
+  ])
+  assert.equal(mutated.handle(ctrlK, scopes), "global")
 })
 
 test("bindings edited or added after creation take effect", () => {
