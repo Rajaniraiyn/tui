@@ -406,12 +406,13 @@ function isTyped(item: Key) {
 interface KeyReaderOptions {
   /**
    * How long a lone Esc waits for the rest of a sequence before it's delivered as `escape`:
-   * 25 ms unless set.
+   * 25 ms unless set. Zero delivers it at the end of its read, so a split sequence can't arrive.
    */
   escapeDelay?: number
   /**
    * How long an unfinished CSI, SS3, OSC, or APC prefix waits for its rest before it's discarded:
-   * 250 ms unless set. A started paste waits for its end marker however long it takes.
+   * 250 ms unless set. A started paste waits for its end marker however long it takes. Zero
+   * discards the prefix at the end of its read.
    */
   sequenceDelay?: number
 }
@@ -645,6 +646,12 @@ function createKeyReader(options: KeyReaderOptions = {}) {
     if (held === ESC || held === ESC + ESC || held === ESC + SS3) {
       // A held Esc, Alt+Escape or SS3 introducer is a key of its own when nothing else was typed.
       heldAlone = typed === 0
+    }
+    if (held && heldDelay === 0) {
+      // A delay of zero has no deadline to wait for: what the read held back comes with it.
+      for (const item of flush()) {
+        keys.push(item)
+      }
     }
     return keys
   }

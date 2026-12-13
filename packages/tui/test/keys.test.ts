@@ -90,6 +90,28 @@ test("a lone Esc is held for its deadline, then comes as Escape", () => {
   assert.deepEqual(reader.flush(), [], "nothing is released twice")
 })
 
+test("a zero escape delay delivers a lone Esc with its read", () => {
+  const reader = createKeyReader({ escapeDelay: 0 })
+  const [escape] = reader.read("\x1b")
+  assert.equal(escape?.name, "escape")
+  assert.equal(escape?.alone, true)
+  assert.equal(reader.flushDelay(), 0, "nothing waits for a deadline")
+  const [letter] = reader.read("a")
+  assert.equal(letter?.name, "char")
+  assert.ok(!letter?.alt, "the next key isn't Alt-held")
+})
+
+test("a zero sequence delay releases an unfinished sequence with its read", () => {
+  const reader = createKeyReader({ sequenceDelay: 0 })
+  assert.deepEqual(reader.read("\x1b["), [], "an unfinished CSI is discarded at once")
+  assert.equal(reader.flushDelay(), 0)
+  const [letter] = reader.read("a")
+  assert.equal(letter?.name, "char")
+  assert.ok(!letter?.alt)
+  const [recovered] = createKeyReader({ sequenceDelay: 0 }).read("\x1bO")
+  assert.ok(recovered && matchesShortcut(recovered, "alt+shift+o"), "a held ESC O still arrives")
+})
+
 test("a partial CSI waits longer than a lone Esc and is discarded, not typed", () => {
   const reader = createKeyReader({ escapeDelay: 10, sequenceDelay: 20 })
   assert.deepEqual(reader.read("\x1b["), [])

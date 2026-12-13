@@ -186,6 +186,31 @@ test("a terminal focus report reaches the app's onFocusChange", () => {
   assert.deepEqual(seen, [true, true, false], "focus and blur, in order")
 })
 
+test("an escapeDelay of zero delivers a lone Esc without a timer", () => {
+  mock.timers.enable({ apis: ["setTimeout"] })
+  const stream = fakeTerminal()
+  const names: string[] = []
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    view: () => {},
+    keyDelays: { escapeDelay: 0 },
+    keys: (key) => {
+      names.push(key.alt ? `alt+${key.name}` : key.name)
+      return true
+    },
+  })
+  try {
+    stream.send("\x1b")
+    assert.deepEqual(names, ["escape"], "delivered with its read, before any timer")
+    stream.send("a")
+    assert.deepEqual(names, ["escape", "char"], "and the next key isn't Alt-held")
+  } finally {
+    app.stop()
+    mock.timers.reset()
+  }
+})
+
 test("keyDelays reaches the reader runApp makes", () => {
   mock.timers.enable({ apis: ["setTimeout"] })
   const stream = fakeTerminal()
