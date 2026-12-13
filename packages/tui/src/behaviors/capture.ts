@@ -1,25 +1,28 @@
 import type { Frame, PointerCaptureOptions } from "../app/frame.ts"
 import type { Key } from "../terminal/keys.ts"
 
-const MAX_REPLACEMENTS = 8
-
 /**
  * Takes every drag, move and release report from a press until the button is released,
  * wherever the pointer goes: a one-row track or one-column divider keeps dragging outside
  * it. Call it from a part's `mouse` handler while it takes the press. `handler` gets each
  * report and returns whether it took it; the capture ends after the release reaches it.
  * Losing the terminal's focus ends it, and with `cancelOnEscape` Escape ends it before an
- * open dialog or the app sees the key. `onCancel` runs for either. Starting a capture ends
- * the one it replaces first, so that one's `onCancel` runs once.
+ * open dialog or the app sees the key. `onCancel` runs for either. Starting a capture cancels
+ * the one in force first, and gives way to a capture that cancel starts.
  */
 function startCapture(
   frame: Frame,
   handler: (key: Key) => boolean,
   options?: PointerCaptureOptions,
 ) {
-  const depth = frame.captureDepth ?? 0
-  if (depth >= MAX_REPLACEMENTS) {
-    return false
+  const attempt = (frame.captureId ?? 0) + 1
+  frame.captureId = attempt
+  const previous = frame.captureEnd
+  if (previous) {
+    previous(true)
+    if (frame.captureId !== attempt || frame.captureEnd) {
+      return
+    }
   }
   const root = frame.pointerRoot
   const onCancel = options?.onCancel
@@ -35,29 +38,11 @@ function startCapture(
       return
     }
     active = false
-    if (frame.captureEnd === end) {
-      frame.captureEnd = null
-      frame.captureKey = null
-    }
+    frame.captureEnd = null
+    frame.captureKey = null
     if (cancel) {
       onCancel?.()
     }
-  }
-  let replaced = 0
-  try {
-    while (frame.captureEnd && depth + replaced < MAX_REPLACEMENTS) {
-      replaced++
-      frame.captureDepth = depth + replaced
-      const previous = frame.captureEnd
-      frame.captureEnd = null
-      frame.captureKey = null
-      previous(true)
-    }
-  } finally {
-    frame.captureDepth = depth
-  }
-  if (frame.captureEnd) {
-    return false
   }
   frame.captureKey = (key) => {
     if (!active) {
@@ -86,22 +71,16 @@ function startCapture(
     return 0
   }
   frame.captureEnd = end
-  frame.captureId = (frame.captureId ?? 0) + 1
-  return true
 }
 
-/**
- * Starts a capture, installing the behavior on the frame on first use. False when captures are
- * already being replaced too deeply.
- * @experimental
- */
+/** Starts a capture, installing the behavior on the frame on first use. @experimental */
 function capturePointer(
   frame: Frame,
   handler: (key: Key) => boolean,
   options?: PointerCaptureOptions,
 ) {
   installPointerCapture(frame)
-  return startCapture(frame, handler, options)
+  startCapture(frame, handler, options)
 }
 
 /**

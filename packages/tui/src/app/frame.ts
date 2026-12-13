@@ -193,10 +193,9 @@ interface Frame {
   animate: () => void
   /**
    * Starts a pointer capture. `capturePointer(frame, ...)` and `installPointerCapture(frame)`
-   * set it, so an app that never captures the pointer does not link the behavior. True when it
-   * took the capture; false when captures are already being replaced too deeply.
+   * set it, so an app that never captures the pointer does not link the behavior.
    */
-  capturePointer?: (handler: (key: Key) => boolean, options?: PointerCaptureOptions) => boolean
+  capturePointer?: (handler: (key: Key) => boolean, options?: PointerCaptureOptions) => void
   /** Stops a capture without running its `onCancel`. Installed with `capturePointer`. */
   releasePointer?: () => void
   /**
@@ -211,10 +210,8 @@ interface Frame {
    * Null when nothing captures the pointer.
    */
   captureEnd?: ((cancel: boolean) => void) | null
-  /** @internal The capture a part owns, so it never releases one that replaced it. */
+  /** @internal Counts capture attempts, so a part can tell whether its own attempt is in force. */
   captureId?: number
-  /** @internal How many captures are being replaced now, so a recapturing cancel stops. */
-  captureDepth?: number
   /**
    * @internal The component whose mouse handler is running, so a capture remembers which one
    * took the press.
@@ -326,7 +323,6 @@ function createFrame(
     captureKey: null,
     captureEnd: null,
     captureId: 0,
-    captureDepth: 0,
     pointerRoot: "",
     animating: false,
     pointer: { x: -1, y: -1 },
