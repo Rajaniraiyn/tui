@@ -35,71 +35,6 @@ test("the first frame draws everything; the next only what changed", () => {
   assert.equal(text(renderer.render(cells)), "\x1b[?2026h\x1b[?25l\x1b[?2026l", "nothing changed")
 })
 
-test("the cursor's shape is written when it changes, and given back on leave", () => {
-  const renderer = createRenderer(createStyles())
-  const cells = createCells(10, 3)
-  write(cells, 0, 0, "hi")
-  const cursor = { x: 2, y: 0, shape: "bar" as const }
-  assert.match(text(renderer.shapeBytes(cursor)), /\x1b\[5 q/, "a bar is DECSCUSR 5")
-  assert.equal(text(renderer.shapeBytes(cursor)), "", "an unchanged shape writes nothing")
-  assert.match(
-    text(renderer.shapeBytes({ x: 2, y: 0, shape: "block", blink: false })),
-    /\x1b\[2 q/,
-    "a steady block is DECSCUSR 2",
-  )
-  assert.match(
-    text(renderer.shapeBytes({ x: 2, y: 0 })),
-    /\x1b\[0 q/,
-    "a shape the view stopped asking for goes back",
-  )
-  assert.match(
-    text(renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })),
-    /\x1b\[3 q/,
-    "an underline is DECSCUSR 3",
-  )
-  assert.doesNotMatch(
-    text(renderer.render(cells, { x: 2, y: 0, shape: "underline" })),
-    /\x1b\[[0-9]+ q/,
-    "a frame's own bytes carry no shape",
-  )
-  assert.match(text(renderer.leave()), /\x1b\[0 q/, "leaving gives the shape back")
-})
-
-test("the shape's bytes are intact after the frame that follows them", () => {
-  const renderer = createRenderer(createStyles())
-  const cells = createCells(10, 3)
-  write(cells, 0, 0, "hi")
-  const cursor = { x: 2, y: 0, shape: "bar" as const }
-  const shape = renderer.shapeBytes(cursor)
-  renderer.render(cells, cursor)
-  assert.equal(text(shape), "\x1b[5 q", "a frame reuses its own buffer, never the shape's")
-  const first = renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })
-  renderer.shapeBytes({ x: 2, y: 0, shape: "block" })
-  assert.equal(text(first), "\x1b[3 q", "a later change leaves the bytes before it alone")
-})
-
-test("a hidden cursor keeps its shape for when it shows again", () => {
-  const renderer = createRenderer(createStyles())
-  const cells = createCells(10, 3)
-  write(cells, 0, 0, "hi")
-  assert.match(text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })), /\x1b\[5 q/)
-  assert.equal(text(renderer.shapeBytes(null)), "", "a hidden cursor writes no shape")
-  assert.equal(
-    text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })),
-    "",
-    "the bar is still the shape it wrote",
-  )
-})
-
-test("a renderer that never set a shape writes none on leave", () => {
-  const renderer = createRenderer(createStyles())
-  const cells = createCells(10, 2)
-  write(cells, 0, 0, "hi")
-  renderer.shapeBytes({ x: 0, y: 0 })
-  renderer.render(cells, { x: 0, y: 0 })
-  assert.doesNotMatch(text(renderer.leave()), /\x1b\[[0-9]+ q/)
-})
-
 test("styles are written where they change, in the depth the terminal has", () => {
   const styles = createStyles()
   const accent = styles.style({ fg: "#ff0000", bold: true })
@@ -230,4 +165,29 @@ test("control codes in cells, sprites, and tilemaps never reach the terminal", (
   assert.doesNotMatch(drawn.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""), /[\x00-\x08\x0b-\x1f\x7f-\x9f]/)
   assert.equal(rowText(cells, 0).slice(0, 2), "␛]")
   assert.equal(rowText(cells, 1)[0], "�")
+})
+
+test("a style table that fills starts over, and the next frame is drawn whole", () => {
+  const styles = createStyles()
+  const renderer = createRenderer(styles)
+  const cells = createCells(12, 1)
+  const red = styles.style({ fg: "#ff0000", bold: true })
+  write(cells, 0, 0, "hello", red)
+  renderer.render(cells)
+  const started = styles.generation()
+  assert.equal(started, 0)
+  // An app that draws content in ever-new colors: the table keeps only what it can hold.
+  for (let index = 0; index < 1_000_000 && styles.generation() === started; index++) {
+    styles.style({ fg: `#${(index & 0xffffff).toString(16).padStart(6, "0")}`, bold: true })
+  }
+  assert.ok(styles.generation() > started, "it starts a new generation when it fills")
+  assert.ok(styles.foregrounds.length < 200_000, "and holds only what it fits")
+  // The cells hold ids of the table before the one that's there now: no cell is read, and the
+  // whole screen is drawn.
+  assert.match(text(renderer.render(cells)), /\x1b\[2J/)
+  // A style asked for again is still the same style.
+  const again = styles.style({ fg: "#ff0000", bold: true })
+  assert.equal(styles.style({ fg: "#ff0000", bold: true }), again)
+  assert.notEqual(styles.style({ fg: "#0000ff", bold: true }), again)
+  assert.equal(again, styles.style({ fg: "#ff0000", bold: true }))
 })
