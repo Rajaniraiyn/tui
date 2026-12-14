@@ -35,6 +35,71 @@ test("the first frame draws everything; the next only what changed", () => {
   assert.equal(text(renderer.render(cells)), "\x1b[?2026h\x1b[?25l\x1b[?2026l", "nothing changed")
 })
 
+test("the cursor's shape is written when it changes, and given back on leave", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  const cursor = { x: 2, y: 0, shape: "bar" as const }
+  assert.match(text(renderer.shapeBytes(cursor)), /\x1b\[5 q/, "a bar is DECSCUSR 5")
+  assert.equal(text(renderer.shapeBytes(cursor)), "", "an unchanged shape writes nothing")
+  assert.match(
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "block", blink: false })),
+    /\x1b\[2 q/,
+    "a steady block is DECSCUSR 2",
+  )
+  assert.match(
+    text(renderer.shapeBytes({ x: 2, y: 0 })),
+    /\x1b\[0 q/,
+    "a shape the view stopped asking for goes back",
+  )
+  assert.match(
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })),
+    /\x1b\[3 q/,
+    "an underline is DECSCUSR 3",
+  )
+  assert.doesNotMatch(
+    text(renderer.render(cells, { x: 2, y: 0, shape: "underline" })),
+    /\x1b\[[0-9]+ q/,
+    "a frame's own bytes carry no shape",
+  )
+  assert.match(text(renderer.leave()), /\x1b\[0 q/, "leaving gives the shape back")
+})
+
+test("the shape's bytes are intact after the frame that follows them", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  const cursor = { x: 2, y: 0, shape: "bar" as const }
+  const shape = renderer.shapeBytes(cursor)
+  renderer.render(cells, cursor)
+  assert.equal(text(shape), "\x1b[5 q", "a frame reuses its own buffer, never the shape's")
+  const first = renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })
+  renderer.shapeBytes({ x: 2, y: 0, shape: "block" })
+  assert.equal(text(first), "\x1b[3 q", "a later change leaves the bytes before it alone")
+})
+
+test("a hidden cursor keeps its shape for when it shows again", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  assert.match(text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })), /\x1b\[5 q/)
+  assert.equal(text(renderer.shapeBytes(null)), "", "a hidden cursor writes no shape")
+  assert.equal(
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })),
+    "",
+    "the bar is still the shape it wrote",
+  )
+})
+
+test("a renderer that never set a shape writes none on leave", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 2)
+  write(cells, 0, 0, "hi")
+  renderer.shapeBytes({ x: 0, y: 0 })
+  renderer.render(cells, { x: 0, y: 0 })
+  assert.doesNotMatch(text(renderer.leave()), /\x1b\[[0-9]+ q/)
+})
+
 test("styles are written where they change, in the depth the terminal has", () => {
   const styles = createStyles()
   const accent = styles.style({ fg: "#ff0000", bold: true })
@@ -61,7 +126,8 @@ test("a changed wide character is drawn whole, and the cursor goes where asked",
   // Over the second half of 漢 and the first of 字: both are broken, and the row is redrawn.
   write(cells, 1, 0, "字")
   const output = text(renderer.render(cells, { x: 3, y: 1 }))
-  // The space after 字 gets a move of its own: the terminal's width for a wide cell isn't trusted.
+  // The space after 字 gets a move of its own: the terminal's width for a wide cell isn't
+  // trusted.
   assert.match(output, /\x1b\[1;1H 字\x1b\[1;4H /)
   assert.match(output, /\x1b\[2;4H\x1b\[\?25h/)
 })
@@ -83,6 +149,20 @@ test("a cell after a wide one or a cluster is placed with a move, not after it",
     text(renderer.render(joined)),
     /\x1b\[1;1H\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\x1b\[1;3H\|third/u,
   )
+})
+
+test("inline, a frame that ends on a wide cell counts the lines it wrapped", () => {
+  const renderer = createRenderer(createStyles(), { inline: true })
+  const cells = createCells(12, 2)
+  write(cells, 0, 0, "abc")
+  write(cells, 0, 1, "abcdef漢")
+  renderer.render(cells)
+  // The cursor is after 漢, 8 columns into the second row. At 6 columns that row takes two lines,
+  // so the frame starts two rows up: counting from a lost column would start it one row up.
+  renderer.resize(6)
+  const next = createCells(6, 2)
+  write(next, 0, 0, "new")
+  assert.match(text(renderer.render(next)), /^\x1b\[\?2026h\x1b\[\?25l\x1b\[2A\x1b\[1G\x1b\[0m\x1b\[J/)
 })
 
 test("inline, a frame moves only relative to where it starts, and leaves its lines when it ends", () => {
