@@ -527,11 +527,16 @@ function definePrimitive<State, Api, Props extends RootProps, Parts>(definition:
 
   function Root(frame: Frame, props: Props, body: (root: Part<State, Api, Props>) => void) {
     const base = props.id ?? definition.name
-    let id = base
-    for (let count = 2; frame.seen.has(id); count++) {
+    // The ids below are all taken in this frame, so each base remembers the suffix to try next
+    // instead of probing up from 2 for every component drawn without an id.
+    let count = frame.suffixes.get(base) ?? 1
+    let id = count === 1 ? base : `${base}#${count}`
+    while (frame.seen.has(id)) {
+      count++
       id = `${base}#${count}`
     }
     frame.seen.add(id)
+    frame.suffixes.set(base, count + 1)
     const key = `${frame.serial}/${id}`
     let instance = instances.get(key)
     // Not drawn in the last frame: it starts over.

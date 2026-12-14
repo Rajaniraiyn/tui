@@ -455,6 +455,7 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
     clear(cells)
     frame.focusables.length = 0
     frame.seen.clear()
+    frame.suffixes.clear()
     frame.generation++
     frame.cursor = null
     frame.trapDepth = 0

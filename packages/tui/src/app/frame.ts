@@ -269,6 +269,8 @@ interface Frame {
   generation: number
   /** @internal The components drawn this frame, by id. */
   seen: Set<string>
+  /** @internal The next suffix to try for the ids of the components drawn without one. */
+  suffixes: Map<string, number>
   /** @internal */
   trapDepth: number
   /** @internal The ids of the open traps, outermost first. */
@@ -354,6 +356,7 @@ function createFrame(
     serial: serials++,
     generation: 0,
     seen: new Set(),
+    suffixes: new Map(),
     trapDepth: 0,
     trapIds: [],
     layers: [],
