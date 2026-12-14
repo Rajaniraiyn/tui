@@ -4,6 +4,7 @@ import {
   colorDepthOf,
   createCamera,
   createCells,
+  createMarkdown,
   createRenderer,
   createSprite,
   createStyles,
@@ -268,4 +269,54 @@ test("control codes in cells, sprites, and tilemaps never reach the terminal", (
   assert.doesNotMatch(drawn.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ""), /[\x00-\x08\x0b-\x1f\x7f-\x9f]/)
   assert.equal(rowText(cells, 0).slice(0, 2), "␛]")
   assert.equal(rowText(cells, 1)[0], "�")
+})
+
+test("a style table that fills leaves the caches of styles asking again", () => {
+  const styles = createStyles()
+  const markdown = createMarkdown(styles)
+  const sprite = createSprite(["x"], { x: { char: "\u2588", fg: "#ff0000" } })
+  const cells = createCells(8, 1)
+  const frame = { cells, styles, rect: { x: 0, y: 0, columns: 8, rows: 1 } } as unknown as Frame
+  const draw = () => {
+    const lines = markdown.lines("**bold** and `code`", 20)
+    drawSprite(frame, sprite, 0, 0)
+    return { bold: lines[0]?.[0]?.style ?? -1, sprite: cells.styles[0] ?? 0 }
+  }
+  const first = draw()
+  assert.equal(first.bold, styles.style({ bold: true }))
+  assert.equal(first.sprite, styles.style({ fg: "#ff0000" }))
+  const started = styles.generation()
+  // Fill the tables so every id from before them is gone.
+  for (let index = 0; index < 1_000_000 && styles.generation() === started; index++) {
+    styles.style({ fg: `#${(index & 0xffffff).toString(16).padStart(6, "0")}`, italic: true })
+  }
+  assert.ok(styles.generation() > started, "it starts a new generation when it fills")
+  const again = draw()
+  assert.equal(again.bold, styles.style({ bold: true }), "the markdown asks again")
+  assert.equal(again.sprite, styles.style({ fg: "#ff0000" }), "the sprite asks again")
+})
+
+test("a style table that fills starts over, and the next frame is drawn whole", () => {
+  const styles = createStyles()
+  const renderer = createRenderer(styles)
+  const cells = createCells(12, 1)
+  const red = styles.style({ fg: "#ff0000", bold: true })
+  write(cells, 0, 0, "hello", red)
+  renderer.render(cells)
+  const started = styles.generation()
+  assert.equal(started, 0)
+  // An app that draws content in ever-new colors: the table keeps only what it can hold.
+  for (let index = 0; index < 1_000_000 && styles.generation() === started; index++) {
+    styles.style({ fg: `#${(index & 0xffffff).toString(16).padStart(6, "0")}`, bold: true })
+  }
+  assert.ok(styles.generation() > started, "it starts a new generation when it fills")
+  assert.ok(styles.foregrounds.length < 200_000, "and holds only what it fits")
+  // The cells hold ids of the table before the one that's there now: no cell is read, and the
+  // whole screen is drawn.
+  assert.match(text(renderer.render(cells)), /\x1b\[2J/)
+  // A style asked for again is still the same style.
+  const again = styles.style({ fg: "#ff0000", bold: true })
+  assert.equal(styles.style({ fg: "#ff0000", bold: true }), again)
+  assert.notEqual(styles.style({ fg: "#0000ff", bold: true }), again)
+  assert.equal(again, styles.style({ fg: "#ff0000", bold: true }))
 })

@@ -231,6 +231,8 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   // cluster may have been drawn in a width of its own.
   let placed = false
   let cursorY = inline ? 0 : -1
+  // The styles' generation the last frame was drawn from.
+  let generation = styles.generation()
   // The shape the terminal's cursor was last asked for, as a DECSCUSR number: 0 for its own.
   let shape = 0
 
@@ -587,6 +589,13 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     }
     out.length = 0
     writeAscii(out, "\x1b[?2026h\x1b[?25l")
+    // Styles start over when their table fills: none of the ids the last frame drew is in the
+    // table now, so the screen is drawn whole rather than compared with the last frame.
+    const current = styles.generation()
+    if (current !== generation) {
+      generation = current
+      previous = null
+    }
     if (previous === null || previous.columns !== next.columns || previous.rows !== next.rows) {
       previous = null
       style = -1

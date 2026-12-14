@@ -932,9 +932,28 @@ function createMarkdown(
   const ids: number[] = []
   const inputs: StyleInput[] = []
   const cache = new Map<string, Line[]>()
+  // The generation of the style tables the ids and the laid-out lines came from: tables that fill
+  // start over, and every id from before the start is a style of another table.
+  let styledGeneration = -1
+
+  /** Drops the ids and the laid-out lines, which are of the tables that were there before. */
+  function forgetStyles() {
+    styledGeneration = styles.generation()
+    ids.length = 0
+    inputs.length = 0
+    cache.clear()
+  }
+
+  /** Drops them when the style tables started over since they were read. */
+  function readStyles() {
+    if (styles.generation() !== styledGeneration) {
+      forgetStyles()
+    }
+  }
 
   /** A piece's style: its flags', and its link, clickable where the terminal can. */
   function styleOf(flags: number, url: string | undefined = undefined) {
+    readStyles()
     const known = ids[flags]
     if (known !== undefined) {
       return url ? styles.style(mergeStyles(inputs[flags] ?? {}, { link: url })) : known
@@ -1463,15 +1482,28 @@ function createMarkdown(
     return out
   }
 
+  /** One layout of `source`, `columns` wide. */
+  function layoutOf(source: string, columns: number) {
+    return blocks(source.replace(/\r\n?/g, "\n").split("\n"), Math.max(4, columns), 0)
+  }
+
   return {
     /** The rows `source` takes `columns` wide. Laid out once for each source and width. */
     lines: (source: string, columns: number) => {
+      readStyles()
       const key = `${columns}\n${source}`
       const known = cache.get(key)
       if (known) {
         return known
       }
-      const lines = blocks(source.replace(/\r\n?/g, "\n").split("\n"), Math.max(4, columns), 0)
+      const started = styles.generation()
+      let lines = layoutOf(source, columns)
+      // Text that fills the table while it is laid out holds ids from before the start for its
+      // first spans: laid out again, against the table that's there now, so no row mixes two.
+      if (styles.generation() !== started) {
+        forgetStyles()
+        lines = layoutOf(source, columns)
+      }
       // Old layouts go once there are many: after a resize, every message is laid out again.
       if (cache.size >= 2000) {
         cache.clear()

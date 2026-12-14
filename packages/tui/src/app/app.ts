@@ -374,7 +374,8 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
   frame.focus = focus
   frame.focusComponent = focusComponent
 
-  function draw() {
+  function draw(again = false) {
+    const generation = styles.generation()
     const now = clock()
     frame.delta = frame.generation ? Math.max(0, now - frame.time) : 0
     frame.time = now
@@ -386,6 +387,11 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
     }
     // The props a controlled change made are the frame's now.
     takeControlledChange()
+    // A table of styles that filled while the view drew starts over, and the cells drawn before
+    // it hold ids it no longer has: the frame is drawn again, once, from what's in it now.
+    if (!again && styles.generation() !== generation) {
+      draw(true)
+    }
   }
 
   // Why the focus last moved, for the next `onFocus` and `onBlur`.
