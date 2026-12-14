@@ -1072,6 +1072,12 @@ function runApp(options: AppOptions) {
         graphics.length = 0
       }
     }
+    if (!plain) {
+      const shape = renderer.shapeBytes(loop.frame.cursor)
+      if (shape.length) {
+        terminal.write(shape)
+      }
+    }
     const bytes = renderer.render(loop.frame.cells, loop.frame.cursor)
     if (plain) {
       // Fullscreen, only its last frame is written, as it stops; inline, each update is a line.
