@@ -126,8 +126,46 @@ test("a changed wide character is drawn whole, and the cursor goes where asked",
   // Over the second half of 漢 and the first of 字: both are broken, and the row is redrawn.
   write(cells, 1, 0, "字")
   const output = text(renderer.render(cells, { x: 3, y: 1 }))
-  assert.match(output, /\x1b\[1;1H 字 /)
+  // The space after 字 gets a move of its own: the terminal's width for a wide cell isn't
+  // trusted.
+  assert.match(output, /\x1b\[1;1H 字\x1b\[1;4H /)
   assert.match(output, /\x1b\[2;4H\x1b\[\?25h/)
+})
+
+test("a cell after a wide one or a cluster is placed with a move, not after it", () => {
+  const renderer = createRenderer(createStyles())
+  const before = createCells(14, 1)
+  write(before, 0, 0, "xx|before")
+  renderer.render(before)
+  // A terminal may draw a wide cell or a cluster in another width than tui measured, so what
+  // follows it is placed by its column instead of after it.
+  const wide = createCells(14, 1)
+  write(wide, 0, 0, "漢|x")
+  assert.match(text(renderer.render(wide)), /\x1b\[1;1H漢\x1b\[1;3H\|x/)
+  renderer.render(before)
+  const joined = createCells(14, 1)
+  write(joined, 0, 0, "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}|third")
+  assert.match(
+    text(renderer.render(joined)),
+    /\x1b\[1;1H\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\x1b\[1;3H\|third/u,
+  )
+})
+
+test("inline, a frame that ends on a wide cell counts the lines it wrapped", () => {
+  const renderer = createRenderer(createStyles(), { inline: true })
+  const cells = createCells(12, 2)
+  write(cells, 0, 0, "abc")
+  write(cells, 0, 1, "abcdef漢")
+  renderer.render(cells)
+  // The cursor is after 漢, 8 columns into the second row. At 6 columns that row takes two lines,
+  // so the frame starts two rows up: counting from a lost column would start it one row up.
+  renderer.resize(6)
+  const next = createCells(6, 2)
+  write(next, 0, 0, "new")
+  assert.match(
+    text(renderer.render(next)),
+    /^\x1b\[\?2026h\x1b\[\?25l\x1b\[2A\x1b\[1G\x1b\[0m\x1b\[J/,
+  )
 })
 
 test("inline, a frame moves only relative to where it starts, and leaves its lines when it ends", () => {

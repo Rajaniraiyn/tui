@@ -227,6 +227,9 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   const trimmed: string[] = []
   // Inline, the cursor starts at the frame's first row; where in it isn't known.
   let cursorX = -1
+  // Whether the terminal's cursor is where cursorX and cursorY say it is: a wide cell or a
+  // cluster may have been drawn in a width of its own.
+  let placed = false
   let cursorY = inline ? 0 : -1
   // The shape the terminal's cursor was last asked for, as a DECSCUSR number: 0 for its own.
   let shape = 0
@@ -374,7 +377,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   }
 
   function moveTo(x: number, y: number) {
-    if (x === cursorX && y === cursorY) {
+    if (x === cursorX && y === cursorY && placed) {
       return
     }
     if (inline) {
@@ -393,6 +396,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
       writeAscii(out, "G")
       cursorX = x
       cursorY = y
+      placed = true
       return
     }
     writeAscii(out, "\x1b[")
@@ -402,6 +406,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     writeAscii(out, "H")
     cursorX = x
     cursorY = y
+    placed = true
   }
 
   function same(next: Cells, at: number) {
@@ -486,7 +491,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
         // line as long as what's on it, for a terminal that wraps lines again on a resize.
         const blank = before === null && chars[at] === 0x20 && cellStyles[at] === 0
         if (width !== 0 && !blank) {
-          if (x !== cursorX || y !== cursorY) {
+          if (x !== cursorX || y !== cursorY || !placed) {
             moveTo(x, y)
           }
           const id = cellStyles[at] >>> 0
@@ -511,6 +516,11 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
             writeCodePoint(out, char)
           }
           cursorX += width
+          // A terminal may draw a wide cell or a cluster in a width of its own, so what comes
+          // after it is placed by its column rather than where the terminal left the cursor.
+          if (width === 2 || char >= CLUSTER) {
+            placed = false
+          }
         }
         x += width > 0 ? width : 1
         if (before === null) {
@@ -584,6 +594,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
         begin(next.rows)
       } else {
         cursorX = -1
+        placed = false
         writeAscii(out, "\x1b[0m\x1b[2J")
       }
     }
@@ -623,6 +634,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     }
     cursorX = 0
     cursorY = 0
+    placed = true
   }
 
   /**
@@ -660,6 +672,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     style = -1
     cursorX = -1
     cursorY = 0
+    placed = false
     return out.bytes.subarray(0, out.length)
   }
 
@@ -697,6 +710,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
       }
       cursorY = above
       cursorX = -1
+      placed = false
     }
     previous = null
   }
