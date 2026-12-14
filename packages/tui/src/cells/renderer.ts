@@ -223,6 +223,8 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   let style = -1
   // The link the text written now is in, or "".
   let link = ""
+  // A plain frame's rows, trimmed as they are scanned, for the pass that writes them.
+  const trimmed: string[] = []
   // Inline, the cursor starts at the frame's first row; where in it isn't known.
   let cursorX = -1
   let cursorY = inline ? 0 : -1
@@ -549,14 +551,17 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
    */
   function plainFrame(next: Cells) {
     out.length = 0
+    trimmed.length = next.rows
     let last = -1
     for (let y = 0; y < next.rows; y++) {
-      if (rowText(next, y).trimEnd().length > 0) {
+      const line = rowText(next, y).trimEnd()
+      trimmed[y] = line
+      if (line.length > 0) {
         last = y
       }
     }
     for (let y = 0; y <= last; y++) {
-      writeText(out, rowText(next, y).trimEnd())
+      writeText(out, trimmed[y] ?? "")
       writeAscii(out, "\n")
     }
     return out.bytes.subarray(0, out.length)
