@@ -152,8 +152,8 @@ function createSelect() {
       /** The first row in view while the list is open. */
       offset: 0,
       frame: -1,
-      items: undefined,
-      places: new Map(),
+      items: undefined as readonly ListboxItem[] | undefined,
+      places: new Map<string, number>(),
     }),
     api: (context, state) => {
       const navigation = createNavigationState({
