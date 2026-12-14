@@ -95,6 +95,17 @@ interface AppOptions {
    */
   heldKeys?: boolean
   /**
+   * Calls `onFocusChange` when the window gets or loses the focus, as a terminal reports it while
+   * the mouse is on: `true` for focus, `false` for blur. An app that shows another program's
+   * screen can pass the report on to it.
+   */
+  onFocusChange?: (focused: boolean) => void
+  /**
+   * How long the key reader holds a partial escape sequence: `escapeDelay` for a lone Esc, and
+   * `sequenceDelay` for an unfinished one. `createKeyReader`'s defaults: 25 ms and 250 ms.
+   */
+  keyDelays?: KeyReaderOptions
+  /**
    * How much of the mouse the app takes on the alternate screen.
    *
    * `true` takes all of it: a click focuses the part under it and presses an item, and
@@ -152,6 +163,11 @@ interface AppOptions {
 // longer than the wait before a held key starts to repeat.
 const HOLD_WITHOUT_RELEASE = 500
 
+/**
+ * Whether the terminal draws images with the kitty graphics protocol's placeholders, from its
+ * environment: kitty and Ghostty do, and nothing inside tmux or screen, which don't pass it on.
+ * @internal
+ */
 // The terminal names that draw images with the kitty graphics protocol's placeholders.
 function imageTerm(term: string) {
   return term === "xterm-kitty" || term === "xterm-ghostty" || term === "xterm-rex"
@@ -188,7 +204,7 @@ function askTmux(args: string[], env: Record<string, string | undefined>) {
 /**
  * Inside tmux, whether the terminal tmux draws for takes the graphics protocol and tmux passes it
  * on: since 3.3, and only with `allow-passthrough` on. The pane's own TERM names tmux, not the
- * terminal a client draws in, so tmux is asked for it.
+ * terminal a client draws in, so tmux is asked for it, for this pane and its set of options.
  * @internal
  */
 function passthroughOf(
@@ -202,7 +218,7 @@ function passthroughOf(
   if (!imageTerm(ask(["display-message", "-p", ...target, "#{client_termname}"], env))) {
     return false
   }
-  const allowed = ask(["show-options", "-Apv", "allow-passthrough"], env)
+  const allowed = ask(["show-options", "-Apv", ...target, "allow-passthrough"], env)
   return allowed === "on" || allowed === "all"
 }
 
@@ -730,9 +746,11 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
   function track(item: Key) {
     if (item.name === "blur") {
       held.clear()
+      options.onFocusChange?.(false)
       return true
     }
     if (item.name === "focus") {
+      options.onFocusChange?.(true)
       return true
     }
     if (item.event === "release") {
@@ -1151,6 +1169,12 @@ function runApp(options: AppOptions) {
         graphics.length = 0
       }
     }
+    if (!plain) {
+      const shape = renderer.shapeBytes(loop.frame.cursor)
+      if (shape.length) {
+        terminal.write(shape)
+      }
+    }
     const bytes = renderer.render(loop.frame.cells, loop.frame.cursor)
     if (plain) {
       // Fullscreen, only its last frame is written, as it stops; inline, each update is a line.
@@ -1312,6 +1336,7 @@ function runApp(options: AppOptions) {
   loop.frame.copy = (value: string) => {
     terminal?.copy(value)
   }
+  // Unicode placeholders need true color, which carries an image's id.
   // Unicode placeholders need true color, which carries an image's id. Inside tmux they reach
   // the terminal only in passthrough escapes, which tmux passes on when it's set to and the
   // terminal a client draws in takes them.
@@ -1334,6 +1359,7 @@ function runApp(options: AppOptions) {
     inline,
     plain,
     keyEvents: options.heldKeys ?? false,
+    keyDelays: options.keyDelays,
     mouse: inline ? false : (options.mouse ?? false),
     onSignal: options.onSignal,
     onSignalStart: halt,
@@ -1353,7 +1379,7 @@ function runApp(options: AppOptions) {
       loop.frame.redraw()
       paint()
     },
-    onRestore: () => (inline ? renderer.leave() : new Uint8Array(0)),
+    onRestore: () => (inline ? renderer.leave() : renderer.shapeReset()),
     onResume: () => {
       renderer.invalidate()
       loop.frame.redraw()
@@ -1419,8 +1445,6 @@ function createTestApp(
     graphics?: boolean
     /** The terminal's background as `#rrggbb`, as a terminal that says what it is would. */
     background?: string
-    /** How long a partial escape sequence is held: `escapeDelay` and `sequenceDelay` in ms. */
-    keyDelays?: KeyReaderOptions
     /** One cell's size in device pixels, as the terminal would report it. */
     cellSize?: PixelSize
     /** The screen's size in device pixels, as the terminal would report it. */

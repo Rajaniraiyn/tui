@@ -202,11 +202,15 @@ test("inside tmux, images go through when the terminal outside draws them and tm
   }
   const asked: string[] = []
   const ask = (args: string[]) => {
-    asked.push(args[0] ?? "")
+    asked.push(args.join(" "))
     return answers[args[0] ?? ""] ?? ""
   }
   assert.ok(passthroughOf(env, ask))
-  assert.deepEqual(asked, ["display-message", "show-options"], "only what tmux can answer")
+  assert.deepEqual(
+    asked,
+    ["display-message -p -t %3 #{client_termname}", "show-options -Apv -t %3 allow-passthrough"],
+    "each question names the pane the app draws in, not tmux's default target",
+  )
   answers["show-options"] = "off"
   assert.ok(!passthroughOf(env, ask), "tmux drops an escape unless allow-passthrough is on")
   answers["show-options"] = "all"
