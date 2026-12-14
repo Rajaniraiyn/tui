@@ -25,6 +25,9 @@ type ColorDepth = "truecolor" | "256" | "16" | "none"
 // An unchanged stretch this short is rewritten rather than skipped with a cursor move.
 const GAP = 4
 
+// What a call that has nothing to write returns.
+const NO_BYTES = new Uint8Array(0)
+
 /** Where a frame's bytes go: grown when they don't fit, and reused for every frame. */
 interface Output {
   bytes: Uint8Array
@@ -205,8 +208,8 @@ function shapeOf(cursor: Cursor) {
 
 /**
  * Turns frames of cells into what the terminal needs to show them: after the first, only the
- * cells that changed, inside synchronized output so a frame never shows half drawn. The bytes it
- * returns are valid until the next call.
+ * cells that changed, inside synchronized output so a frame never shows half drawn. A frame's
+ * bytes are valid until the next call; the bytes of a shape change are the caller's to keep.
  * @experimental
  */
 function createRenderer(styles: Styles, options: RendererOptions = {}) {
@@ -214,6 +217,8 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   const inline = options.inline ?? false
   const plain = options.plain ?? false
   const out = createOutput()
+  // The bytes of a cursor shape change: `CSI Ps SP q`, at most six bytes, which the caller keeps.
+  const shapeOut: Output = { bytes: new Uint8Array(6), length: 0 }
   let previous: Cells | null = null
   let style = -1
   // The link the text written now is in, or "".
@@ -236,22 +241,23 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   /**
    * The bytes that change the cursor's shape to the one `cursor` asks for, or none when the
    * terminal already has it. The app writes them before the frame, so a frame's own bytes carry no
-   * cursor work.
+   * cursor work. They are bytes of the caller's own: a write the terminal takes later is still
+   * intact when the frame that follows reuses this renderer's buffer.
    */
   function shapeBytes(cursor: Cursor | null) {
     if (!cursor) {
-      return new Uint8Array(0)
+      return NO_BYTES
     }
     const code = shapeOf(cursor)
     if (code === shape) {
-      return new Uint8Array(0)
+      return NO_BYTES
     }
     shape = code
-    out.length = 0
-    writeAscii(out, "\x1b[")
-    writeNumber(out, code)
-    writeAscii(out, " q")
-    return out.bytes.subarray(0, out.length)
+    shapeOut.length = 0
+    writeAscii(shapeOut, "\x1b[")
+    writeNumber(shapeOut, code)
+    writeAscii(shapeOut, " q")
+    return shapeOut.bytes.slice(0, shapeOut.length)
   }
 
   function color(value: number, background: boolean) {

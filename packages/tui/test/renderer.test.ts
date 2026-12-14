@@ -65,6 +65,19 @@ test("the cursor's shape is written when it changes, and given back on leave", (
   assert.match(text(renderer.leave()), /\x1b\[0 q/, "leaving gives the shape back")
 })
 
+test("the shape's bytes are intact after the frame that follows them", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  const cursor = { x: 2, y: 0, shape: "bar" as const }
+  const shape = renderer.shapeBytes(cursor)
+  renderer.render(cells, cursor)
+  assert.equal(text(shape), "\x1b[5 q", "a frame reuses its own buffer, never the shape's")
+  const first = renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })
+  renderer.shapeBytes({ x: 2, y: 0, shape: "block" })
+  assert.equal(text(first), "\x1b[3 q", "a later change leaves the bytes before it alone")
+})
+
 test("a hidden cursor keeps its shape for when it shows again", () => {
   const renderer = createRenderer(createStyles())
   const cells = createCells(10, 3)
