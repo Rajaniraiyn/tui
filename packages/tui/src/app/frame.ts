@@ -118,6 +118,25 @@ interface Region {
   wheel: ((key: Key) => boolean) | null
 }
 
+/** A cursor's shape, as a terminal draws it: a block, an underline, or a bar. @experimental */
+type CursorShape = "block" | "underline" | "bar"
+
+/**
+ * Where the terminal's cursor shows, and how it's drawn.
+ * @experimental
+ */
+interface Cursor {
+  x: number
+  y: number
+  /**
+   * A block, an underline or a bar; the terminal's own when it isn't given. On leaving, the app
+   * writes DECSCUSR 0, which a terminal draws as its default shape: xterm's blinking block.
+   */
+  shape?: CursorShape
+  /** Whether the shape blinks: it does unless this is false. */
+  blink?: boolean
+}
+
 /**
  * What a view draws into: the screen, its styles, and where the terminal's cursor goes.
  * @experimental
@@ -164,8 +183,12 @@ interface Frame {
    * cells it has; null when neither says.
    */
   pixelSize: PixelSize | null
-  /** Where the cursor shows, or null to hide it. A text input sets it while focused. */
-  cursor: { x: number; y: number } | null
+  /**
+   * Where the cursor shows, or null to hide it. A text input sets it while focused. `shape` and
+   * `blink` ask for how the terminal draws it, written only when they change; the terminal's
+   * default shape comes back as the app stops.
+   */
+  cursor: Cursor | null
   /** Milliseconds from the app's start to this frame: what an animation is drawn at. */
   time: number
   /** Milliseconds since the frame before, 0 for the first: how far a game moves things. */
@@ -681,6 +704,8 @@ export {
   type Align,
   center,
   createFrame,
+  type Cursor,
+  type CursorShape,
   type Focusable,
   type FocusDetails,
   type Frame,
