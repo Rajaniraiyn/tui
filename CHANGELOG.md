@@ -1,8 +1,45 @@
 # Changelog
 
-## 0.5.0
+## 0.5.1
 
 <!-- release:start -->
+
+### Improvements
+
+- **Performance**: `Select` looks each value up once a frame instead of rescanning its items for every drawn row, and keys and api reads still see items changed in place.
+- **Performance**: `Alt+B`, `Ctrl+Left`, `Ctrl+W` and `Alt+Backspace` walk the clusters up to the cursor once instead of from the start of the line for every cluster they step back over, so a word move over a long token is linear in the line.
+- **Performance**: Markdown looks for a link's `]` once for a run of brackets in one inline pass instead of from each `[`.
+- **Performance**: a plain frame builds and trims each row once instead of twice.
+- **Performance**: the id an unnamed component takes starts at the suffix the frame reached for its kind, so drawing n unnamed components takes n probes instead of n(n+1)/2.
+- **Performance**: the style table keeps at most 65,536 styles and starts over in a new generation when it fills; the renderer draws the whole screen after a start, and a frame that filled the table is drawn again from what is left. The Markdown, sprite and tilemap, and terminal preview caches drop their style ids when the table starts over, and a Markdown layout that fills the table is laid out again, so no row mixes two tables and a cached render keeps its own links.
+- **Collection**: `createCollection` takes an `items` array read in place, with values, rows and the value index built when a frame first asks for them.
+- **Draw**: a solid canvas cell draws as a space with its color as the background, which fills the cell edge to edge; with no colors it keeps the block glyph.
+
+### Fixes
+
+- **Renderer**: `frame.cursor` takes a `shape` of `"block"`, `"underline"` or `"bar"` and a `blink`, written as DECSCUSR only when it changes and given back as the app leaves the screen. The shape bytes are the caller's own, so a frame written after them can't overwrite them.
+- **Cells**: the cell after a wide character or a cluster is placed with a move rather than where the terminal left the cursor, since a terminal may draw it in another width.
+- **Keys**: a terminal reply past the reader's 256 byte OSC or 4096 byte APC hold cap is discarded, scanning for BEL or ST and keeping a trailing Esc whole, instead of arriving as typed keys.
+- **Keys**: `0x08` arrives as Ctrl+H rather than Backspace, a `newline` says whether it came from `0d` or `0a`, and an `ESC O` with no final byte in its read times out as Alt+Shift+O instead of being dropped.
+- **App**: `onFocusChange(focused)` hears the terminal's focus and blur reports, `keyDelays` reaches the key reader of an app run with `runApp`, and a zero escape or sequence delay releases what the read held back.
+- **App**: inside tmux, images go out in passthrough DCS escapes that tmux passes on, asked of the terminal a client draws in by name, with this pane's `allow-passthrough` setting; Rex draws them on Windows, where it names itself `xterm-256color` and `TERM_PROGRAM=rex` tells it apart.
+- **Screen**: overwriting or erasing half of a wide character releases the other half with its styles, and a one-column screen can't land the partner on the next row.
+- **Agent**: an ask whose peer takes it and hangs up ends as an unknown outcome instead of being replayed on the next instance, and socket errors stay off the app.
+- **Scroll**: a controlled `ScrollArea` takes its wheel and key events, `stickToEnd` reports the row it moves to, and `Home` reports its row.
+- **Range**: a rightward drag picks the highest stacked thumb.
+- **Drag**: `createDrag` builds its sample from the press that starts the drag, so a native build of an app using `createDrag` or `createResize` no longer throws at startup.
+- **CLI**: `tui doctor`, `tui build`, `tui run`, `tui init` and `tui examples` print project names, options, environment and compiler output without C0 and C1 control characters, ESC and DEL, and `tui doctor --json` escapes C1 controls and DEL.
+
+### Contributors
+
+- @c5inco
+- @Huijiro
+- @mwurm293
+- @saieshshirodkar
+
+<!-- release:end -->
+
+## 0.5.0
 
 ### New Features
 
@@ -48,8 +85,6 @@
 
 - @fatwang2
 - @saieshshirodkar
-
-<!-- release:end -->
 
 ## 0.4.1
 
