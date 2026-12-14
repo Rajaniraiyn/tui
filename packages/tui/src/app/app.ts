@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process"
 import { cellText, clear, createCells, rowText } from "../cells/cells.ts"
 import { type ColorDepth, colorDepthOf, createRenderer } from "../cells/renderer.ts"
 import {
@@ -94,17 +95,6 @@ interface AppOptions {
    */
   heldKeys?: boolean
   /**
-   * Calls `onFocusChange` when the window gets or loses the focus, as a terminal reports it while
-   * the mouse is on: `true` for focus, `false` for blur. An app that shows another program's
-   * screen can pass the report on to it.
-   */
-  onFocusChange?: (focused: boolean) => void
-  /**
-   * How long the key reader holds a partial escape sequence: `escapeDelay` for a lone Esc, and
-   * `sequenceDelay` for an unfinished one. `createKeyReader`'s defaults: 25 ms and 250 ms.
-   */
-  keyDelays?: KeyReaderOptions
-  /**
    * How much of the mouse the app takes on the alternate screen.
    *
    * `true` takes all of it: a click focuses the part under it and presses an item, and
@@ -162,9 +152,15 @@ interface AppOptions {
 // longer than the wait before a held key starts to repeat.
 const HOLD_WITHOUT_RELEASE = 500
 
+// The terminal names that draw images with the kitty graphics protocol's placeholders.
+function imageTerm(term: string) {
+  return term === "xterm-kitty" || term === "xterm-ghostty" || term === "xterm-rex"
+}
+
 /**
  * Whether the terminal draws images with the kitty graphics protocol's placeholders, from its
- * environment: kitty and Ghostty do, and nothing inside tmux or screen, which don't pass it on.
+ * environment: kitty, Ghostty and Rex do, and nothing inside tmux or screen, which don't pass it
+ * on: see `passthroughOf` for tmux.
  * @internal
  */
 function graphicsOf(env: Record<string, string | undefined>) {
@@ -172,8 +168,87 @@ function graphicsOf(env: Record<string, string | undefined>) {
     return false
   }
   // TERM, which each terminal sets for what it runs: TERM_PROGRAM passes on to a terminal started
-  // from another.
-  return env.TERM === "xterm-kitty" || env.TERM === "xterm-ghostty" || env.TERM === "xterm-rex"
+  // from another, and is what tells Rex apart on Windows, where it names itself xterm-256color.
+  return imageTerm(env.TERM ?? "") || env.TERM_PROGRAM === "rex"
+}
+
+/**
+ * What tmux answers a command with, or "" when it isn't there or fails.
+ * @internal
+ */
+function askTmux(args: string[], env: Record<string, string | undefined>) {
+  try {
+    const answer = spawnSync("tmux", args, { encoding: "utf8", env, timeout: 1000 })
+    return answer.status === 0 ? (answer.stdout ?? "").trim() : ""
+  } catch {
+    return ""
+  }
+}
+
+/**
+ * Inside tmux, whether the terminal tmux draws for takes the graphics protocol and tmux passes it
+ * on: since 3.3, and only with `allow-passthrough` on. The pane's own TERM names tmux, not the
+ * terminal a client draws in, so tmux is asked for it.
+ * @internal
+ */
+function passthroughOf(
+  env: Record<string, string | undefined>,
+  ask: (args: string[], env: Record<string, string | undefined>) => string = askTmux,
+) {
+  if (!env.TMUX) {
+    return false
+  }
+  const target = env.TMUX_PANE ? ["-t", env.TMUX_PANE] : []
+  if (!imageTerm(ask(["display-message", "-p", ...target, "#{client_termname}"], env))) {
+    return false
+  }
+  const allowed = ask(["show-options", "-Apv", "allow-passthrough"], env)
+  return allowed === "on" || allowed === "all"
+}
+
+// The bytes that start and end a passthrough DCS: `ESC P tmux;` and `ESC \`.
+const DCS_START = [27, 80, 116, 109, 117, 120, 59]
+const DCS_END = [27, 92]
+
+/**
+ * One piece of the graphics protocol's escapes as tmux passes them on: tmux drops an APC it
+ * doesn't know, so each escape is wrapped in a DCS of its own, with every ESC in it doubled.
+ * @internal
+ */
+function passthroughPieces(piece: Uint8Array) {
+  const pieces: Uint8Array[] = []
+  let at = 0
+  while (at + 1 < piece.length) {
+    // An escape, `ESC _ ... ESC \`, up to its end or the piece's.
+    if (piece[at] !== 27 || piece[at + 1] !== 0x5f) {
+      at++
+      continue
+    }
+    let end = at + 2
+    while (end + 1 < piece.length && !(piece[end] === 27 && piece[end + 1] === 0x5c)) {
+      end++
+    }
+    const stop = Math.min(piece.length, end + 2)
+    let escapes = 0
+    for (let index = at; index < stop; index++) {
+      if (piece[index] === 27) {
+        escapes++
+      }
+    }
+    const wrapped = new Uint8Array(DCS_START.length + stop - at + escapes + DCS_END.length)
+    wrapped.set(DCS_START, 0)
+    let to = DCS_START.length
+    for (let index = at; index < stop; index++) {
+      if (piece[index] === 27) {
+        wrapped[to++] = 27
+      }
+      wrapped[to++] = piece[index] ?? 0
+    }
+    wrapped.set(DCS_END, to)
+    pieces.push(wrapped)
+    at = stop
+  }
+  return pieces
 }
 
 // The arrow key the wheel moves a part with.
@@ -655,11 +730,9 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
   function track(item: Key) {
     if (item.name === "blur") {
       held.clear()
-      options.onFocusChange?.(false)
       return true
     }
     if (item.name === "focus") {
-      options.onFocusChange?.(true)
       return true
     }
     if (item.event === "release") {
@@ -1067,15 +1140,15 @@ function runApp(options: AppOptions) {
         // but not yet placed.
         terminal.write(SYNC_START)
         for (const piece of graphics) {
-          terminal.write(piece)
+          if (passthrough) {
+            for (const wrapped of passthroughPieces(piece)) {
+              terminal.write(wrapped)
+            }
+          } else {
+            terminal.write(piece)
+          }
         }
         graphics.length = 0
-      }
-    }
-    if (!plain) {
-      const shape = renderer.shapeBytes(loop.frame.cursor)
-      if (shape.length) {
-        terminal.write(shape)
       }
     }
     const bytes = renderer.render(loop.frame.cells, loop.frame.cursor)
@@ -1239,10 +1312,13 @@ function runApp(options: AppOptions) {
   loop.frame.copy = (value: string) => {
     terminal?.copy(value)
   }
-  // Unicode placeholders need true color, which carries an image's id.
+  // Unicode placeholders need true color, which carries an image's id. Inside tmux they reach
+  // the terminal only in passthrough escapes, which tmux passes on when it's set to and the
+  // terminal a client draws in takes them.
+  const passthrough = !plain && passthroughOf(process.env)
   loop.frame.graphics =
     !plain &&
-    graphicsOf(process.env) &&
+    (graphicsOf(process.env) || passthrough) &&
     (options.colors ?? colorDepthOf(process.env)) === "truecolor"
   /** A key no part and no app callback took: the app's own shortcuts. */
   function unhandled(item: Key) {
@@ -1258,7 +1334,6 @@ function runApp(options: AppOptions) {
     inline,
     plain,
     keyEvents: options.heldKeys ?? false,
-    keyDelays: options.keyDelays,
     mouse: inline ? false : (options.mouse ?? false),
     onSignal: options.onSignal,
     onSignalStart: halt,
@@ -1278,7 +1353,7 @@ function runApp(options: AppOptions) {
       loop.frame.redraw()
       paint()
     },
-    onRestore: () => (inline ? renderer.leave() : renderer.shapeReset()),
+    onRestore: () => (inline ? renderer.leave() : new Uint8Array(0)),
     onResume: () => {
       renderer.invalidate()
       loop.frame.redraw()
@@ -1344,6 +1419,8 @@ function createTestApp(
     graphics?: boolean
     /** The terminal's background as `#rrggbb`, as a terminal that says what it is would. */
     background?: string
+    /** How long a partial escape sequence is held: `escapeDelay` and `sequenceDelay` in ms. */
+    keyDelays?: KeyReaderOptions
     /** One cell's size in device pixels, as the terminal would report it. */
     cellSize?: PixelSize
     /** The screen's size in device pixels, as the terminal would report it. */
@@ -1543,4 +1620,14 @@ function createTestApp(
   }
 }
 
-export { type AppAgent, type AppOptions, createTestApp, graphicsOf, runApp, type TestCell }
+export {
+  askTmux,
+  type AppAgent,
+  type AppOptions,
+  createTestApp,
+  graphicsOf,
+  passthroughOf,
+  passthroughPieces,
+  runApp,
+  type TestCell,
+}

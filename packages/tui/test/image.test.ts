@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { graphicsOf } from "../src/app/app.ts"
+import { askTmux, graphicsOf, passthroughOf, passthroughPieces } from "../src/app/app.ts"
+import { spawnSync } from "node:child_process"
 import {
   createImage,
   createKeyReader,
@@ -179,9 +180,92 @@ test("images use the graphics protocol in kitty, Ghostty and Rex, and not inside
   assert.ok(graphicsOf({ TERM: "xterm-rex" }), "Rex draws images with kitty graphics")
   assert.ok(!graphicsOf({ TERM: "xterm-kitty", TMUX: "/tmp/tmux-1/default,1,0" }))
   assert.ok(!graphicsOf({ TERM: "screen-256color" }))
-  // A terminal started from Ghostty or Rex keeps its TERM_PROGRAM.
+  // A terminal started from Ghostty keeps its TERM_PROGRAM.
   assert.ok(!graphicsOf({ TERM: "xterm-256color", TERM_PROGRAM: "ghostty" }))
-  assert.ok(!graphicsOf({ TERM: "xterm-256color", TERM_PROGRAM: "rex" }))
+  assert.ok(
+    graphicsOf({ TERM: "xterm-256color", TERM_PROGRAM: "rex" }),
+    "Rex on Windows names itself xterm-256color there",
+  )
+})
+
+// A tmux of this test's own, so it doesn't touch the one around it.
+const socket = `tui-image-test-${process.pid}`
+const tmux = (command: string, ...args: string[]) =>
+  (spawnSync("tmux", ["-L", socket, command, ...args], { encoding: "utf8" }).stdout ?? "").trim()
+
+test("inside tmux, images go through when the terminal outside draws them and tmux passes them on", () => {
+  const env = { TERM: "tmux-256color", TMUX: "/tmp/tmux-1/default,1,0", TMUX_PANE: "%3" }
+  // What tmux answers with a client attached to a terminal that draws them.
+  const answers: Record<string, string> = {
+    "display-message": "xterm-ghostty",
+    "show-options": "on",
+  }
+  const asked: string[] = []
+  const ask = (args: string[]) => {
+    asked.push(args[0] ?? "")
+    return answers[args[0] ?? ""] ?? ""
+  }
+  assert.ok(passthroughOf(env, ask))
+  assert.deepEqual(asked, ["display-message", "show-options"], "only what tmux can answer")
+  answers["show-options"] = "off"
+  assert.ok(!passthroughOf(env, ask), "tmux drops an escape unless allow-passthrough is on")
+  answers["show-options"] = "all"
+  assert.ok(passthroughOf(env, ask), "all passes everything on")
+  answers["display-message"] = "xterm-256color"
+  assert.ok(!passthroughOf(env, ask), "the terminal outside tmux is what draws it")
+  answers["display-message"] = "xterm-rex"
+  assert.ok(passthroughOf(env, ask), "Rex in a pane")
+  assert.ok(!passthroughOf({ TERM: "xterm-kitty" }, ask), "nothing to pass on outside tmux")
+})
+
+test("tmux is asked through the socket in the environment, and a tmux that can't answer says nothing", (t) => {
+  if (spawnSync("tmux", ["-V"]).status !== 0) {
+    t.skip("tmux isn't installed")
+    return
+  }
+  tmux("new-session", "-d", "-x", "80", "-y", "24", "sleep", "60")
+  const before = process.env.TMUX
+  try {
+    tmux("set", "-g", "allow-passthrough", "on")
+    // What a process started in a pane finds in TMUX: its socket, then its own pid and number.
+    process.env.TMUX = `${tmux("display", "-p", "#{socket_path}")},1,0`
+    assert.equal(askTmux(["show-options", "-Apv", "allow-passthrough"], process.env), "on")
+    assert.equal(
+      askTmux(["display-message", "-p", "#{client_termname}"], process.env),
+      "",
+      "no client",
+    )
+    process.env.TMUX = "/tmp/tui-no-tmux-there/default,1,0"
+    assert.equal(askTmux(["show-options", "-Apv", "allow-passthrough"], process.env), "")
+  } finally {
+    if (before === undefined) {
+      delete process.env.TMUX
+    } else {
+      process.env.TMUX = before
+    }
+    tmux("kill-server")
+  }
+  assert.ok(!passthroughOf({ TERM: "xterm-kitty" }), "nothing to pass on outside tmux")
+  assert.ok(!passthroughOf({ TERM: "tmux-256color", TMUX: "/tmp/x/y,1,0" }), "no tmux to ask")
+})
+
+test("inside tmux, each kitty escape is wrapped in a passthrough DCS that doubles its escapes", () => {
+  const encoder = new TextEncoder()
+  const transmit = encoder.encode("\x1b_Ga=t,f=32,s=1,v=1,i=9,q=2,m=0;AAAA\x1b\\")
+  const place = encoder.encode("\x1b_Ga=p,U=1,i=9,p=1,c=2,r=2,q=2\x1b\\")
+  const wrapped = passthroughPieces(transmit).map((piece) => Buffer.from(piece).toString())
+  assert.deepEqual(wrapped, [
+    "\x1bPtmux;\x1b\x1b_Ga=t,f=32,s=1,v=1,i=9,q=2,m=0;AAAA\x1b\x1b\\\x1b\\",
+  ])
+  // A large image comes as several escapes in one piece, and each gets a DCS of its own.
+  const both = new Uint8Array([...transmit, ...place])
+  assert.deepEqual(
+    passthroughPieces(both).map((piece) => Buffer.from(piece).toString()),
+    [
+      "\x1bPtmux;\x1b\x1b_Ga=t,f=32,s=1,v=1,i=9,q=2,m=0;AAAA\x1b\x1b\\\x1b\\",
+      "\x1bPtmux;\x1b\x1b_Ga=p,U=1,i=9,p=1,c=2,r=2,q=2\x1b\x1b\\\x1b\\",
+    ],
+  )
 })
 
 test("an image's bytes are its pixels in base64, padded, whatever their count", () => {
