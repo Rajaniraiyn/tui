@@ -34,13 +34,16 @@ function drawnOf(key: string, paint: Paint | undefined) {
   return codePointWidth(codePoint) === 1 ? codePoint : 0
 }
 
-/** Each paint's style id in `styles`, kept until the styles change. */
+/** Each paint's style id in `styles`, kept until the styles change or their tables start over. */
 function createPalette<T extends Paint>(paints: (T | undefined)[]) {
   const ids: number[] = paints.map(() => 0)
   let resolved: Styles | null = null
+  let resolvedGeneration = -1
   return function idsFor(styles: Styles) {
-    if (resolved !== styles) {
+    const generation = styles.generation()
+    if (resolved !== styles || resolvedGeneration !== generation) {
       resolved = styles
+      resolvedGeneration = generation
       paints.forEach((paint, index) => {
         ids[index] = paint ? styles.style(paint) : 0
       })

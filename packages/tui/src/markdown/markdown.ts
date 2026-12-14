@@ -908,9 +908,24 @@ function createMarkdown(
   const ids: number[] = []
   const inputs: StyleInput[] = []
   const cache = new Map<string, Line[]>()
+  // The generation of the style tables the ids and the laid-out lines came from: tables that fill
+  // start over, and every id from before the start is a style of another table.
+  let styledGeneration = -1
+
+  /** Drops the ids and the laid-out lines when the style tables started over. */
+  function readStyles() {
+    const generation = styles.generation()
+    if (generation !== styledGeneration) {
+      styledGeneration = generation
+      ids.length = 0
+      inputs.length = 0
+      cache.clear()
+    }
+  }
 
   /** A piece's style: its flags', and its link, clickable where the terminal can. */
   function styleOf(flags: number, url: string | undefined = undefined) {
+    readStyles()
     const known = ids[flags]
     if (known !== undefined) {
       return url ? styles.style(mergeStyles(inputs[flags] ?? {}, { link: url })) : known
@@ -1442,6 +1457,7 @@ function createMarkdown(
   return {
     /** The rows `source` takes `columns` wide. Laid out once for each source and width. */
     lines: (source: string, columns: number) => {
+      readStyles()
       const key = `${columns}\n${source}`
       const known = cache.get(key)
       if (known) {
