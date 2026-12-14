@@ -331,7 +331,8 @@ function createSelect() {
         },
         draw: (item) => {
           const { selected } = item.glyphs
-          const mark = item.api.drawnValue() === item.value ? selected : " ".repeat(widthOf(selected))
+          const mark =
+            item.api.drawnValue() === item.value ? selected : " ".repeat(widthOf(selected))
           const { columns } = item.rect
           const row = truncate(mark + " ".repeat(item.spacing.gap) + item.label, columns)
           const line = item.raised ? row.padEnd(row.length + columns - widthOf(row)) : row
