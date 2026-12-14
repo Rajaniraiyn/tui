@@ -1,8 +1,16 @@
 # Changelog
 
-## 0.5.1
+## 0.5.2
 
 <!-- release:start -->
+
+### Fixes
+
+- **Select**: the `items` cache on a `Select`'s state is typed `readonly ListboxItem[] | undefined` and its `places` cache is typed `Map<string, number>` instead of taking the types TypeScript infers, so `tui check` counts every statement in `tui` as static, including Select helpers an app never reaches.
+
+<!-- release:end -->
+
+## 0.5.1
 
 ### Improvements
 
@@ -36,8 +44,6 @@
 - @Huijiro
 - @mwurm293
 - @saieshshirodkar
-
-<!-- release:end -->
 
 ## 0.5.0
 
