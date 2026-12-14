@@ -110,6 +110,19 @@ function currentOf(state: SelectState, props: SelectProps, frame: number) {
   return items[0]?.value || ""
 }
 
+/** The item the keys are on, read from the items as they are now: keys see an edit in place. */
+function currentNow(state: SelectState, items: readonly ListboxItem[]) {
+  const highlighted = state.highlighted.get()
+  if (items.some((item) => item.value === highlighted)) {
+    return highlighted
+  }
+  const chosen = state.value.get()
+  if (items.some((item) => item.value === chosen)) {
+    return chosen
+  }
+  return items[0]?.value || ""
+}
+
 function createSelect() {
   return definePrimitive({
     name: "select",
@@ -151,11 +164,19 @@ function createSelect() {
         return itemsOf(context.props())
       }
       function current() {
-        return currentOf(state, context.props(), context.generation())
+        return currentNow(state, items())
       }
       function value() {
         const chosen = state.value.get()
+        return items().some((item) => item.value === chosen) ? chosen : ""
+      }
+      /** The chosen value the frame drew, and the item its keys were on: one lookup a frame. */
+      function drawnValue() {
+        const chosen = state.value.get()
         return isValid(state, items(), chosen, context.generation()) ? chosen : ""
+      }
+      function drawnCurrent() {
+        return currentOf(state, context.props(), context.generation())
       }
       function openList(key: Key | null = null) {
         if (context.props().disabled === true) {
@@ -235,6 +256,9 @@ function createSelect() {
         value,
         /** The item the keys are on. */
         current,
+        /** The chosen value and the current item as the frame drew them, one lookup a frame. */
+        drawnValue,
+        drawnCurrent,
         /** Opens the list. */
         open: (key: Key | null = null) => openList(key),
         /** Closes the list. */
@@ -292,11 +316,11 @@ function createSelect() {
       const Item = slot("item", {
         style: (item) => {
           const theme = item.theme
-          const chosen = item.api.value() === item.value ? theme.selected : NONE
+          const chosen = item.api.drawnValue() === item.value ? theme.selected : NONE
           if (item.props.disabled === true) {
             return mergeStyles(chosen, theme.disabled)
           }
-          return item.api.current() === item.value && item.focusWithin
+          return item.api.drawnCurrent() === item.value && item.focusWithin
             ? focusStyle(chosen, theme.highlight)
             : chosen
         },
@@ -307,7 +331,7 @@ function createSelect() {
         },
         draw: (item) => {
           const { selected } = item.glyphs
-          const mark = item.api.value() === item.value ? selected : " ".repeat(widthOf(selected))
+          const mark = item.api.drawnValue() === item.value ? selected : " ".repeat(widthOf(selected))
           const { columns } = item.rect
           const row = truncate(mark + " ".repeat(item.spacing.gap) + item.label, columns)
           const line = item.raised ? row.padEnd(row.length + columns - widthOf(row)) : row
@@ -351,7 +375,7 @@ function createSelect() {
         const disabled = part.props.disabled === true
         const items = itemsOf(part.props)
         const frame = part.frame.generation
-        const chosen = part.api.value()
+        const chosen = part.api.drawnValue()
         const open = !disabled && part.state.open.get()
         const shown = chosen
           ? labelOf(part.state, items, chosen, frame)
@@ -377,7 +401,7 @@ function createSelect() {
           return
         }
         const rows = Math.max(0, part.rect.rows - 1)
-        const at = currentOf(part.state, part.props, frame)
+        const at = part.api.drawnCurrent()
         const index = Math.max(0, indexOf(part.state, items, at, frame))
         const offset = scrollIntoView(part.state.offset, index, rows, items.length)
         part.state.offset = offset

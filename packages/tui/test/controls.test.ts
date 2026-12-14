@@ -664,6 +664,34 @@ test("an open select finds the first of repeated values, as it draws and moves",
   assert.equal(highlighted, "a")
 })
 
+test("an open select reads a value removed in place before the next key", () => {
+  const live = [
+    { value: "a", label: "Alpha" },
+    { value: "b", label: "Beta" },
+    { value: "c", label: "Gamma" },
+  ]
+  const chosen: string[] = []
+  const app = createTestApp({
+    columns: 40,
+    rows: 4,
+    view: (frame) =>
+      Select.Root(
+        frame,
+        {
+          id: "pick",
+          items: live,
+          defaultOpen: true,
+          defaultHighlighted: "b",
+          onValueChange: (value) => chosen.push(value),
+        },
+        (root) => Select.Content(root, frame.rect),
+      ),
+  })
+  live.splice(1, 1)
+  app.press("enter")
+  assert.deepEqual(chosen, ["a"], "the item removed before the key isn't chosen")
+})
+
 test("an open select reads loop from the current props", () => {
   let loop = true
   let highlighted = ""
