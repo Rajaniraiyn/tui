@@ -570,10 +570,32 @@ function addressAt(source: string, start: number, hasClose: boolean) {
   return { url: unescaped(value), end }
 }
 
+/** Where a paragraph's inline scan has looked for a link's `]`, and what it found. */
+interface LabelScan {
+  /** The index the search for a `]` started at. */
+  from: number
+  /** The first `]` at or after it, or -1 when there is none. */
+  label: number
+}
+
+/**
+ * The first `]` at or after `open + 1`, from the search the brackets before it already made: a run
+ * of brackets shares one answer, so it is found once rather than once a bracket.
+ */
+function labelIn(scan: LabelScan, source: string, open: number) {
+  const from = open + 1
+  if (from > scan.from) {
+    const found = source.indexOf("]", from)
+    scan.from = found < 0 ? source.length : found
+    scan.label = found
+  }
+  return scan.label >= from ? scan.label : -1
+}
+
 /** A link at `open`, a `[`: its text, its address, and the index of the `)` that ends it. */
-function linkAt(source: string, open: number, hasClose: boolean) {
+function linkAt(source: string, open: number, hasClose: boolean, scan: LabelScan) {
   // The text runs to the first `]`, and only a `(` right after it makes the link.
-  const label = source.indexOf("]", open + 1)
+  const label = labelIn(scan, source, open)
   if (label < 0 || source[label + 1] !== "(") {
     return null
   }
@@ -641,6 +663,8 @@ function inline(source: string, flags: number, out: Piece[]) {
   let underTwo = 0
   let underThree = 0
   let tildeTwo = 0
+  // Where the search for a link's `]` got to, shared by the brackets of this pass.
+  const labels: LabelScan = { from: 0, label: -1 }
 
   /**
    * Where `char` repeated `run` times closes first at or after `from`, or -1: a closer follows
@@ -757,7 +781,7 @@ function inline(source: string, flags: number, out: Piece[]) {
       continue
     }
     if (char === "[" || (char === "!" && source[index + 1] === "[")) {
-      const link = linkAt(source, char === "[" ? index : index + 1, hasClose)
+      const link = linkAt(source, char === "[" ? index : index + 1, hasClose, labels)
       if (link) {
         flush()
         emitLink(link, flags, out)

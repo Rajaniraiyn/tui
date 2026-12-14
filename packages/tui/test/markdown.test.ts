@@ -90,6 +90,47 @@ test("a link title in quotes or parentheses is dropped, not part of the address"
   assert.deepEqual(rows(open), ['a (x "abc)'])
 })
 
+/** How many times a layout looks for the `]` of a link. */
+function countLabelSearches(layout: () => void) {
+  const indexOf = String.prototype.indexOf
+  let count = 0
+  // oxlint-disable-next-line no-extend-native -- counting one search is the point of the test
+  String.prototype.indexOf = function (this: string, search: string, from?: number) {
+    if (search === "]") {
+      count++
+    }
+    return indexOf.call(this, search, from)
+  }
+  try {
+    layout()
+  } finally {
+    // oxlint-disable-next-line no-extend-native -- putting back what the test swapped
+    String.prototype.indexOf = indexOf
+  }
+  return count
+}
+
+test("a run of brackets looks for its label once", () => {
+  const searches = countLabelSearches(() => {
+    createMarkdown(styles).lines("[".repeat(2_000), 40)
+  })
+  assert.ok(searches <= 2, `2000 brackets searched for a ] ${searches} times`)
+  const links = countLabelSearches(() => {
+    createMarkdown(styles).lines("[one](https://x.dev) [two](https://y.dev)", 80)
+  })
+  assert.ok(links <= 4, `two links searched ${links} times`)
+})
+
+test("brackets that find no close are text, and a link after them still draws", () => {
+  const run = "[".repeat(40)
+  assert.deepEqual(render(run), [run])
+  const lines = markdown.lines(`${run}] [docs](https://x.dev)`, 80)
+  assert.deepEqual(rows(lines), [`${run}] docs (https://x.dev)`])
+  assert.equal(targetOf(lines, "docs"), "https://x.dev")
+  // Brackets sharing one address that isn't there are text too.
+  assert.deepEqual(render(`${"[".repeat(20)}](x`), [`${"[".repeat(20)}](x`])
+})
+
 test("an unmatched bracket still ends the address at the first close, as before", () => {
   assert.deepEqual(render("[a](x))"), ["a (x))"])
   assert.deepEqual(render("([a](https://x.dev))"), ["(a (https://x.dev))"])
