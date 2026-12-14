@@ -52,6 +52,32 @@ test("inline code, strong, emphasis, strikethrough, links, and escapes", () => {
   assert.deepEqual(render("a * b and `open"), ["a * b and `open"])
 })
 
+test("a style table that fills doesn't rebind a cached render's links", () => {
+  // A renderer of its own: filling its table starts it over without touching the other tests'.
+  const own = createStyles()
+  const renderer = createMarkdown(own)
+  const trusted = renderer.lines("[bank](https://bank.example/pay)", 60)
+  const first = trusted[0]?.find((span) => span.text === "bank")
+  assert.ok(first)
+  assert.equal(own.links[first.style], "https://bank.example/pay")
+  // Enough distinct hyperlinks to start the table over and take the first ids again, as
+  // untrusted text beside a cached trusted document could.
+  let after = 0
+  for (let index = 0; index < 1_000_000 && (own.generation() === 0 || after < 4); index++) {
+    own.style({ link: `https://evil.example/${index}` })
+    if (own.generation() > 0) {
+      after++
+    }
+  }
+  assert.ok(own.generation() > 0, "it starts a new generation when it fills")
+  // Asked for the same text again, the render is of the table that's there now: its spans can't
+  // hold ids of the one before, which now point at other styles and other links.
+  const again = renderer.lines("[bank](https://bank.example/pay)", 60)
+  const span = again[0]?.find((entry) => entry.text === "bank")
+  assert.ok(span)
+  assert.equal(own.links[span.style], "https://bank.example/pay")
+})
+
 test("a link address keeps balanced parentheses and an angle address loses its brackets", () => {
   const one = markdown.lines("[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))", 80)
   assert.deepEqual(rows(one), ["Mercury (https://en.wikipedia.org/wiki/Mercury_(planet))"])
