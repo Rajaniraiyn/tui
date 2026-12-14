@@ -323,6 +323,19 @@ test("build explains a missing entry and a missing module type", { skip: !posix 
   assert.match(wrong.stderr, /missing "type": "module"/)
 })
 
+test("check reports fully static coverage for tui, including unreached Select helpers", () => {
+  const directory = project("check-static", { "app.ts": 'import "tui"\n' })
+  const modules = join(directory, "node_modules")
+  mkdirSync(modules)
+  symlinkSync(packageRoot, join(modules, "tui"), "junction")
+
+  const result = cli(["check", "--json"], { cwd: directory })
+  assert.equal(result.status, 0, result.stderr || result.stdout)
+  const { stats, diagnostics } = JSON.parse(result.stdout)
+  assert.ok(stats.statementsTotal > 0)
+  assert.equal(stats.statementsStatic, stats.statementsTotal, JSON.stringify(diagnostics))
+})
+
 test("check maps to scriptc coverage", { skip: !posix }, () => {
   const directory = project("check")
   const plain = cli(["check", "app.ts"], { cwd: directory, env: fakeEnv })
