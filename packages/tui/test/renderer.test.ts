@@ -162,7 +162,10 @@ test("inline, a frame that ends on a wide cell counts the lines it wrapped", () 
   renderer.resize(6)
   const next = createCells(6, 2)
   write(next, 0, 0, "new")
-  assert.match(text(renderer.render(next)), /^\x1b\[\?2026h\x1b\[\?25l\x1b\[2A\x1b\[1G\x1b\[0m\x1b\[J/)
+  assert.match(
+    text(renderer.render(next)),
+    /^\x1b\[\?2026h\x1b\[\?25l\x1b\[2A\x1b\[1G\x1b\[0m\x1b\[J/,
+  )
 })
 
 test("inline, a frame moves only relative to where it starts, and leaves its lines when it ends", () => {
