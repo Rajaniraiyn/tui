@@ -421,6 +421,63 @@ test("a disabled item takes no clicks or press, and the component can skip it", 
   assert.deepEqual(pressed, ["b", "b"], "a click on an enabled item presses it")
 })
 
+// A set that counts the ids a frame probes, to see how a component looks for a free id.
+class ProbeSet extends Set<string> {
+  probes = 0
+  has(value: string) {
+    this.probes++
+    return super.has(value)
+  }
+}
+
+test("unnamed components of one kind probe their id once each per frame", () => {
+  const app = createTestApp({
+    columns: 12,
+    rows: 2,
+    view: (frame) => {
+      for (let index = 0; index < 120; index++) {
+        ChoiceList.Root(frame, {}, (root) =>
+          ChoiceList.Content(root, { x: 0, y: index % 2, columns: 12, rows: 1 }),
+        )
+      }
+    },
+  })
+  const first = new ProbeSet()
+  app.frame.seen = first
+  app.frame.redraw()
+  app.settle()
+  assert.ok(first.probes <= 120 * 3, `120 unnamed components took ${first.probes} probes`)
+  const second = new ProbeSet()
+  app.frame.seen = second
+  app.frame.redraw()
+  app.settle()
+  assert.ok(second.probes <= 120 * 3, `the next frame took ${second.probes} probes`)
+  assert.equal(app.focused(), "choice-list/content")
+})
+
+test("an explicit suffix keeps its place among unnamed components", () => {
+  const app = createTestApp({
+    columns: 12,
+    rows: 3,
+    view: (frame) => {
+      ChoiceList.Root(frame, {}, (root) =>
+        ChoiceList.Content(root, { x: 0, y: 0, columns: 12, rows: 1 }),
+      )
+      ChoiceList.Root(frame, { id: "choice-list#2" }, (root) =>
+        ChoiceList.Content(root, { x: 0, y: 1, columns: 12, rows: 1 }),
+      )
+      ChoiceList.Root(frame, {}, (root) =>
+        ChoiceList.Content(root, { x: 0, y: 2, columns: 12, rows: 1 }),
+      )
+    },
+  })
+  assert.equal(app.focused(), "choice-list/content")
+  app.press("tab")
+  assert.equal(app.focused(), "choice-list#2/content")
+  app.press("tab")
+  assert.equal(app.focused(), "choice-list#3/content", "the free suffix after it is the next one")
+})
+
 test("CommitDetails names a settled change, with no way to cancel it", () => {
   const details: CommitDetails = { reason: "pointer-release", source: "mouse", key: null }
   assert.deepEqual(details, { reason: "pointer-release", source: "mouse", key: null })
