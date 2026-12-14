@@ -192,7 +192,7 @@ function graphicsOf(env: Record<string, string | undefined>) {
  * What tmux answers a command with, or "" when it isn't there or fails.
  * @internal
  */
-function askTmux(args: string[], env: Record<string, string | undefined>) {
+function askTmux(args: string[], env: NodeJS.ProcessEnv) {
   try {
     const answer = spawnSync("tmux", args, { encoding: "utf8", env, timeout: 1000 })
     return answer.status === 0 ? (answer.stdout ?? "").trim() : ""
@@ -208,8 +208,8 @@ function askTmux(args: string[], env: Record<string, string | undefined>) {
  * @internal
  */
 function passthroughOf(
-  env: Record<string, string | undefined>,
-  ask: (args: string[], env: Record<string, string | undefined>) => string = askTmux,
+  env: NodeJS.ProcessEnv,
+  ask: (args: string[], env: NodeJS.ProcessEnv) => string = askTmux,
 ) {
   if (!env.TMUX) {
     return false
