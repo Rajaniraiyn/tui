@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { graphicsOf, passthroughPieces } from "../src/app/app.ts"
-import { askTmux, passthroughOf } from "../src/prompt/tmux.ts"
+import { askTmux, passthroughOf } from "../src/cli/tmux.ts"
 import { spawnSync } from "node:child_process"
 import {
   createImage,

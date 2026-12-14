@@ -1,5 +1,5 @@
-// What tmux says about the images it passes on. This module spawns, so only the prompt and the
-// command line, which run in a terminal, may import it: the app takes the answer as an option.
+// What tmux says about the images it passes on. This module spawns, so only the command line may
+// import it: the app takes the answer as an option.
 
 import { spawnSync } from "node:child_process"
 import { imageTerm } from "../app/app.ts"

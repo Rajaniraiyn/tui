@@ -24,7 +24,7 @@ import { type FuzzyMatch, fuzzyMatch } from "./fuzzy.ts"
 import { backgroundOf, geistPalette, type Palette, terminalPalette } from "./palette.ts"
 import { createPreviews, type Previews } from "./preview.ts"
 import { removeExamples, runExample } from "./run.ts"
-import { passthroughOf } from "../prompt/tmux.ts"
+import { passthroughOf } from "./tmux.ts"
 
 /** A launcher's state after a frame: undefined while it runs, null when it quits, or a name. @internal */
 interface Launcher {
