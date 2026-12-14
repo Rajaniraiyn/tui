@@ -24,6 +24,7 @@ import { type FuzzyMatch, fuzzyMatch } from "./fuzzy.ts"
 import { backgroundOf, geistPalette, type Palette, terminalPalette } from "./palette.ts"
 import { createPreviews, type Previews } from "./preview.ts"
 import { removeExamples, runExample } from "./run.ts"
+import { passthroughOf } from "../prompt/tmux.ts"
 
 /** A launcher's state after a frame: undefined while it runs, null when it quits, or a name. @internal */
 interface Launcher {
@@ -804,7 +805,13 @@ function startLauncher(examples: readonly ExampleInfo[], session?: LauncherSessi
       },
       { preview: true, session },
     )
-    app = runApp({ view: launcher.view, keys: launcher.keys, mouse: true, surfaces: false })
+    app = runApp({
+      view: launcher.view,
+      keys: launcher.keys,
+      mouse: true,
+      surfaces: false,
+      graphicsPassthrough: passthroughOf(process.env),
+    })
     // The terminal's background, to pick the dark or the light colors: the answer comes as a
     // key. The Linux console shows the question instead of answering it.
     if (process.env.TERM !== "linux") {

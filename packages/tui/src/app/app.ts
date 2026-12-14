@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process"
 import { cellText, clear, createCells, rowText } from "../cells/cells.ts"
 import { type ColorDepth, colorDepthOf, createRenderer } from "../cells/renderer.ts"
 import {
@@ -95,6 +94,11 @@ interface AppOptions {
    */
   heldKeys?: boolean
   /**
+   * Whether a multiplexer in front of the terminal passes the graphics protocol's escapes on, as
+   * `passthroughOf` answers it: images then go out wrapped for it to pass on.
+   */
+  graphicsPassthrough?: boolean
+  /**
    * Calls `onFocusChange` when the window gets or loses the focus, as a terminal reports it while
    * the mouse is on: `true` for focus, `false` for blur. An app that shows another program's
    * screen can pass the report on to it.
@@ -169,6 +173,7 @@ const HOLD_WITHOUT_RELEASE = 500
  * @internal
  */
 // The terminal names that draw images with the kitty graphics protocol's placeholders.
+/** @internal */
 function imageTerm(term: string) {
   return term === "xterm-kitty" || term === "xterm-ghostty" || term === "xterm-rex"
 }
@@ -186,40 +191,6 @@ function graphicsOf(env: Record<string, string | undefined>) {
   // TERM, which each terminal sets for what it runs: TERM_PROGRAM passes on to a terminal started
   // from another, and is what tells Rex apart on Windows, where it names itself xterm-256color.
   return imageTerm(env.TERM ?? "") || env.TERM_PROGRAM === "rex"
-}
-
-/**
- * What tmux answers a command with, or "" when it isn't there or fails.
- * @internal
- */
-function askTmux(args: string[]) {
-  try {
-    const answer = spawnSync("tmux", args, { encoding: "utf8", timeout: 1000 })
-    return answer.status === 0 ? (answer.stdout ?? "").trim() : ""
-  } catch {
-    return ""
-  }
-}
-
-/**
- * Inside tmux, whether the terminal tmux draws for takes the graphics protocol and tmux passes it
- * on: since 3.3, and only with `allow-passthrough` on. The pane's own TERM names tmux, not the
- * terminal a client draws in, so tmux is asked for it, for this pane and its set of options.
- * @internal
- */
-function passthroughOf(
-  env: Record<string, string | undefined>,
-  ask: (args: string[]) => string = askTmux,
-) {
-  if (!env.TMUX) {
-    return false
-  }
-  const target = env.TMUX_PANE ? ["-t", env.TMUX_PANE] : []
-  if (!imageTerm(ask(["display-message", "-p", ...target, "#{client_termname}"]))) {
-    return false
-  }
-  const allowed = ask(["show-options", "-Apv", ...target, "allow-passthrough"])
-  return allowed === "on" || allowed === "all"
 }
 
 // The bytes that start and end a passthrough DCS: `ESC P tmux;` and `ESC \`.
@@ -1336,11 +1307,10 @@ function runApp(options: AppOptions) {
   loop.frame.copy = (value: string) => {
     terminal?.copy(value)
   }
-  // Unicode placeholders need true color, which carries an image's id.
-  // Unicode placeholders need true color, which carries an image's id. Inside tmux they reach
-  // the terminal only in passthrough escapes, which tmux passes on when it's set to and the
-  // terminal a client draws in takes them.
-  const passthrough = !plain && passthroughOf(process.env)
+  // Unicode placeholders need true color, which carries an image's id. Through a multiplexer
+  // they reach the terminal only in passthrough escapes, which it passes on when its caller
+  // found that it does.
+  const passthrough = !plain && options.graphicsPassthrough === true
   loop.frame.graphics =
     !plain &&
     (graphicsOf(process.env) || passthrough) &&
@@ -1645,12 +1615,11 @@ function createTestApp(
 }
 
 export {
-  askTmux,
   type AppAgent,
   type AppOptions,
   createTestApp,
   graphicsOf,
-  passthroughOf,
+  imageTerm,
   passthroughPieces,
   runApp,
   type TestCell,

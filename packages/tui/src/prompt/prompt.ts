@@ -1,4 +1,5 @@
 import { type AppOptions, runApp } from "../app/app.ts"
+import { passthroughOf } from "./tmux.ts"
 import { type Frame, text } from "../app/frame.ts"
 import type { Theme } from "../app/theme.ts"
 import type { StyleInput } from "../cells/style.ts"
@@ -46,6 +47,7 @@ function ask<T>(build: (done: (value: T) => void) => AppOptions, options: Prompt
       }),
       output: options.output,
       input: options.input,
+      graphicsPassthrough: passthroughOf(process.env),
     })
   })
 }
@@ -782,6 +784,7 @@ function liveLine(
         fps,
         output,
         input,
+        graphicsPassthrough: passthroughOf(process.env),
         view: (frame) => {
           if (ended === "asking") {
             draw(frame)
