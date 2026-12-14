@@ -233,14 +233,10 @@ test("tmux is asked through the socket in the environment, and a tmux that can't
     tmux("set", "-g", "allow-passthrough", "on")
     // What a process started in a pane finds in TMUX: its socket, then its own pid and number.
     process.env.TMUX = `${tmux("display", "-p", "#{socket_path}")},1,0`
-    assert.equal(askTmux(["show-options", "-Apv", "allow-passthrough"], process.env), "on")
-    assert.equal(
-      askTmux(["display-message", "-p", "#{client_termname}"], process.env),
-      "",
-      "no client",
-    )
+    assert.equal(askTmux(["show-options", "-Apv", "allow-passthrough"]), "on")
+    assert.equal(askTmux(["display-message", "-p", "#{client_termname}"]), "", "no client")
     process.env.TMUX = "/tmp/tui-no-tmux-there/default,1,0"
-    assert.equal(askTmux(["show-options", "-Apv", "allow-passthrough"], process.env), "")
+    assert.equal(askTmux(["show-options", "-Apv", "allow-passthrough"]), "")
   } finally {
     if (before === undefined) {
       delete process.env.TMUX
