@@ -35,6 +35,71 @@ test("the first frame draws everything; the next only what changed", () => {
   assert.equal(text(renderer.render(cells)), "\x1b[?2026h\x1b[?25l\x1b[?2026l", "nothing changed")
 })
 
+test("the cursor's shape is written when it changes, and given back on leave", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  const cursor = { x: 2, y: 0, shape: "bar" as const }
+  assert.match(text(renderer.shapeBytes(cursor)), /\x1b\[5 q/, "a bar is DECSCUSR 5")
+  assert.equal(text(renderer.shapeBytes(cursor)), "", "an unchanged shape writes nothing")
+  assert.match(
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "block", blink: false })),
+    /\x1b\[2 q/,
+    "a steady block is DECSCUSR 2",
+  )
+  assert.match(
+    text(renderer.shapeBytes({ x: 2, y: 0 })),
+    /\x1b\[0 q/,
+    "a shape the view stopped asking for goes back",
+  )
+  assert.match(
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })),
+    /\x1b\[3 q/,
+    "an underline is DECSCUSR 3",
+  )
+  assert.doesNotMatch(
+    text(renderer.render(cells, { x: 2, y: 0, shape: "underline" })),
+    /\x1b\[[0-9]+ q/,
+    "a frame's own bytes carry no shape",
+  )
+  assert.match(text(renderer.leave()), /\x1b\[0 q/, "leaving gives the shape back")
+})
+
+test("the shape's bytes are intact after the frame that follows them", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  const cursor = { x: 2, y: 0, shape: "bar" as const }
+  const shape = renderer.shapeBytes(cursor)
+  renderer.render(cells, cursor)
+  assert.equal(text(shape), "\x1b[5 q", "a frame reuses its own buffer, never the shape's")
+  const first = renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })
+  renderer.shapeBytes({ x: 2, y: 0, shape: "block" })
+  assert.equal(text(first), "\x1b[3 q", "a later change leaves the bytes before it alone")
+})
+
+test("a hidden cursor keeps its shape for when it shows again", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  assert.match(text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })), /\x1b\[5 q/)
+  assert.equal(text(renderer.shapeBytes(null)), "", "a hidden cursor writes no shape")
+  assert.equal(
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })),
+    "",
+    "the bar is still the shape it wrote",
+  )
+})
+
+test("a renderer that never set a shape writes none on leave", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 2)
+  write(cells, 0, 0, "hi")
+  renderer.shapeBytes({ x: 0, y: 0 })
+  renderer.render(cells, { x: 0, y: 0 })
+  assert.doesNotMatch(text(renderer.leave()), /\x1b\[[0-9]+ q/)
+})
+
 test("styles are written where they change, in the depth the terminal has", () => {
   const styles = createStyles()
   const accent = styles.style({ fg: "#ff0000", bold: true })
