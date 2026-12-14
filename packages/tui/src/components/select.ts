@@ -53,29 +53,58 @@ interface SelectState {
   open: Controllable<boolean>
   highlighted: Controllable<string>
   offset: number
+  /** The frame the items below were read in, and the items themselves. */
+  frame: number
+  items: readonly ListboxItem[] | undefined
+  /** Where each value sits in those items: read once a frame, not once a row. */
+  places: Map<string, number>
 }
 
 function itemsOf(props: SelectProps) {
   return props.items ?? NO_ITEMS
 }
 
-function isValid(items: readonly ListboxItem[], value: string) {
-  return items.some((item) => item.value === value)
+// Where `value` sits in the frame's items, or -1: each value is looked for once a frame rather
+// than once a row, and the answers are dropped when the frame or the items change.
+function indexOf(state: SelectState, items: readonly ListboxItem[], value: string, frame: number) {
+  if (state.frame !== frame || state.items !== items) {
+    state.frame = frame
+    state.items = items
+    state.places.clear()
+  }
+  const known = state.places.get(value)
+  if (known !== undefined) {
+    return known
+  }
+  let at = -1
+  for (let index = 0; index < items.length; index++) {
+    if (items[index]?.value === value) {
+      at = index
+      break
+    }
+  }
+  state.places.set(value, at)
+  return at
 }
 
-function labelOf(items: readonly ListboxItem[], value: string) {
-  const item = items.find((candidate) => candidate.value === value)
+function isValid(state: SelectState, items: readonly ListboxItem[], value: string, frame: number) {
+  return indexOf(state, items, value, frame) >= 0
+}
+
+function labelOf(state: SelectState, items: readonly ListboxItem[], value: string, frame: number) {
+  const at = indexOf(state, items, value, frame)
+  const item = at < 0 ? undefined : items[at]
   return item ? item.label || item.value : ""
 }
 
-function currentOf(state: SelectState, props: SelectProps) {
+function currentOf(state: SelectState, props: SelectProps, frame: number) {
   const items = itemsOf(props)
   const highlighted = state.highlighted.get()
-  if (isValid(items, highlighted)) {
+  if (isValid(state, items, highlighted, frame)) {
     return highlighted
   }
   const chosen = state.value.get()
-  if (isValid(items, chosen)) {
+  if (isValid(state, items, chosen, frame)) {
     return chosen
   }
   return items[0]?.value || ""
@@ -109,6 +138,9 @@ function createSelect() {
       ),
       /** The first row in view while the list is open. */
       offset: 0,
+      frame: -1,
+      items: undefined,
+      places: new Map(),
     }),
     api: (context, state) => {
       const navigation = createNavigationState({
@@ -119,11 +151,11 @@ function createSelect() {
         return itemsOf(context.props())
       }
       function current() {
-        return currentOf(state, context.props())
+        return currentOf(state, context.props(), context.generation())
       }
       function value() {
         const chosen = state.value.get()
-        return isValid(items(), chosen) ? chosen : ""
+        return isValid(state, items(), chosen, context.generation()) ? chosen : ""
       }
       function openList(key: Key | null = null) {
         if (context.props().disabled === true) {
@@ -318,9 +350,12 @@ function createSelect() {
         const theme = part.theme
         const disabled = part.props.disabled === true
         const items = itemsOf(part.props)
-        const chosen = isValid(items, part.state.value.get()) ? part.state.value.get() : ""
+        const frame = part.frame.generation
+        const chosen = part.api.value()
         const open = !disabled && part.state.open.get()
-        const shown = chosen ? labelOf(items, chosen) : (part.props.placeholder ?? "")
+        const shown = chosen
+          ? labelOf(part.state, items, chosen, frame)
+          : (part.props.placeholder ?? "")
         const label = part.props.label ? `${part.props.label}: ` : ""
         const columns = Math.max(0, part.rect.columns)
         const arrow = open ? part.glyphs.selectOpen : part.glyphs.selectClosed
@@ -342,11 +377,8 @@ function createSelect() {
           return
         }
         const rows = Math.max(0, part.rect.rows - 1)
-        const at = currentOf(part.state, part.props)
-        const index = Math.max(
-          0,
-          items.findIndex((item) => item.value === at),
-        )
+        const at = currentOf(part.state, part.props, frame)
+        const index = Math.max(0, indexOf(part.state, items, at, frame))
         const offset = scrollIntoView(part.state.offset, index, rows, items.length)
         part.state.offset = offset
         for (let row = 0; row < rows && offset + row < items.length; row++) {

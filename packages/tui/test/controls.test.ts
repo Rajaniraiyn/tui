@@ -599,6 +599,71 @@ test("an open select reads a middle value changed in place on the next arrow", (
   assert.equal(highlighted, "changed")
 })
 
+test("an open select reads each item's value once a frame", () => {
+  let reads = 0
+  const items = Array.from({ length: 1000 }, (_, index) => {
+    const item = { label: `Item ${index}` } as { value: string; label: string }
+    Object.defineProperty(item, "value", {
+      enumerable: true,
+      get() {
+        reads++
+        return `item-${index}`
+      },
+    })
+    return item
+  })
+  const app = createTestApp({
+    columns: 40,
+    rows: 4,
+    view: (frame) =>
+      Select.Root(frame, { id: "pick", items, defaultOpen: true }, (root) =>
+        Select.Content(root, frame.rect),
+      ),
+  })
+  assert.equal(app.screen()[1], "  Item 0")
+  reads = 0
+  app.frame.redraw()
+  app.settle()
+  assert.ok(reads <= items.length * 2, `one open frame read ${reads} values for 1000 items`)
+})
+
+test("an open select finds the first of repeated values, as it draws and moves", () => {
+  const items = [
+    { value: "a", label: "First" },
+    { value: "b", label: "Second" },
+    { value: "a", label: "Again" },
+    { value: "c", label: "Last" },
+  ]
+  let highlighted = ""
+  const app = createTestApp({
+    columns: 40,
+    rows: 5,
+    view: (frame) =>
+      Select.Root(
+        frame,
+        {
+          id: "pick",
+          items,
+          defaultOpen: true,
+          defaultValue: "a",
+          onHighlight: (value) => (highlighted = value),
+        },
+        (root) => Select.Content(root, frame.rect),
+      ),
+  })
+  assert.deepEqual(app.screen().slice(0, 5), [
+    "First ▴",
+    "✓ First",
+    "  Second",
+    "✓ Again",
+    "  Last",
+  ])
+  app.press("down")
+  assert.equal(highlighted, "b")
+  app.press("down")
+  assert.equal(highlighted, "a")
+})
+
 test("an open select reads loop from the current props", () => {
   let loop = true
   let highlighted = ""
