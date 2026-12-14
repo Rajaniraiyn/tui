@@ -174,11 +174,6 @@ function createStyles() {
   }
 
   function idOf(fg: number, bg: number, attrs: number, link: number = 0) {
-    // A full table starts over: an app that asks for a style for every color it shows would grow
-    // it without end. Every id from before the start is gone, and `generation` says so.
-    if (foregrounds.length >= MOST_STYLES) {
-      reset()
-    }
     const slot = attrs + link * 64
     let table = tables[slot]
     if (!table) {
@@ -201,6 +196,12 @@ function createStyles() {
   }
 
   function style(input: StyleInput) {
+    // A full table starts over: an app that asks for a style for every color it shows would grow
+    // it without end. Every id from before the start is gone, and `generation` says so. The
+    // start comes first, so the link this style is given is one of the table it lands in.
+    if (foregrounds.length >= MOST_STYLES) {
+      reset()
+    }
     const attrs =
       (input.bold ? BOLD : 0) |
       (input.dim ? DIM : 0) |
@@ -216,6 +217,9 @@ function createStyles() {
    * what a canvas draws each cell with, without a style to read.
    */
   function colors(fg: number, bg: number) {
+    if (foregrounds.length >= MOST_STYLES) {
+      reset()
+    }
     return idOf(
       fg < 0 ? DEFAULT_COLOR : RGB | (fg & 0xffffff),
       bg < 0 ? DEFAULT_COLOR : RGB | (bg & 0xffffff),

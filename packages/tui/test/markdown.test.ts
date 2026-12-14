@@ -78,6 +78,30 @@ test("a style table that fills doesn't rebind a cached render's links", () => {
   assert.equal(own.links[span.style], "https://bank.example/pay")
 })
 
+test("a render that fills the table itself lays out every span in the table it leaves", () => {
+  const own = createStyles()
+  const renderer = createMarkdown(own)
+  // One style short of a full table: the next few a render asks for start it over mid-layout.
+  for (let index = 0; own.foregrounds.length < 65535; index++) {
+    own.style({ fg: `#${(index & 0xffffff).toString(16).padStart(6, "0")}` })
+  }
+  const started = own.generation()
+  const lines = renderer.lines(
+    "[one](https://one.example) [two](https://two.example) [three](https://three.example)",
+    70,
+  )
+  assert.ok(own.generation() > started, "the render filled the table")
+  const links = lines
+    .flat()
+    .filter((span) => span.text === "one" || span.text === "two" || span.text === "three")
+    .map((span) => [span.text, own.links[span.style]])
+  assert.deepEqual(links, [
+    ["one", "https://one.example"],
+    ["two", "https://two.example"],
+    ["three", "https://three.example"],
+  ])
+})
+
 test("a link address keeps balanced parentheses and an angle address loses its brackets", () => {
   const one = markdown.lines("[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))", 80)
   assert.deepEqual(rows(one), ["Mercury (https://en.wikipedia.org/wiki/Mercury_(planet))"])
