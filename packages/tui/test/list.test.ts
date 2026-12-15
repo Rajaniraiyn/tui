@@ -5,7 +5,7 @@ import {
   createList,
   createSelection,
   createTestApp,
-  createTypeahead,
+  createTypeaheadState,
   definePrimitive,
   type CollectionEntry,
   type Key,
@@ -62,7 +62,7 @@ function harness(
   const changes: string[] = []
   const collection = createCollection({ entries: () => entries })
   const list = createList({
-    collection,
+    source: collection,
     highlighted: {
       get: () => state.highlighted,
       set: (value, reason) => {
@@ -83,7 +83,7 @@ function harness(
     },
     selectionMode: () => (options.multiple ? "multiple" : "single"),
     selection: createSelection,
-    typeahead: createTypeahead,
+    typeahead: () => createTypeaheadState(),
     activation: () => options.activation ?? "manual",
     loop: () => options.loop ?? false,
     multipleClick: () => options.multipleClick ?? "replace",
@@ -239,7 +239,7 @@ test("a primitive can compose createList for keys, wheel, and drawing", () => {
     api: (context, state) => {
       const collection = createCollection({ entries: () => entries })
       const list = createList({
-        collection,
+        source: collection,
         highlighted: {
           get: () => state.highlighted,
           set: (value) => {
@@ -258,10 +258,10 @@ test("a primitive can compose createList for keys, wheel, and drawing", () => {
           return true
         },
         selection: createSelection,
-        typeahead: createTypeahead,
+        typeahead: () => createTypeaheadState(),
         loop: () => true,
       })
-      return { list }
+      return { list, collection }
     },
     slots: (slot, Root) => {
       const Content = slot("content", {
@@ -269,7 +269,7 @@ test("a primitive can compose createList for keys, wheel, and drawing", () => {
         keys: (pressed, part) => part.api.list.keys(pressed),
         wheel: (pressed, part) => part.api.list.wheel(pressed, part.rect.rows, 1),
         draw: (part) => {
-          const rows = part.api.list.collection.rows()
+          const rows = part.api.collection.rows()
           const current = part.api.list.current()
           for (let index = 0; index < rows.length; index++) {
             const row = rows[index]
@@ -301,7 +301,7 @@ test("a plain list without a selection or typeahead only moves the highlight", (
   const state = { highlighted: "" }
   const collection = createCollection({ entries: () => entries })
   const list = createList({
-    collection,
+    source: collection,
     highlighted: {
       get: () => state.highlighted,
       set: (value) => {
@@ -329,7 +329,7 @@ test("a typeahead without a selection moves the highlight only", () => {
   const state = { highlighted: "" }
   const collection = createCollection({ entries: () => entries })
   const list = createList({
-    collection,
+    source: collection,
     highlighted: {
       get: () => state.highlighted,
       set: (value) => {
@@ -339,7 +339,7 @@ test("a typeahead without a selection moves the highlight only", () => {
     },
     selected: () => [],
     setSelected: () => false,
-    typeahead: createTypeahead,
+    typeahead: () => createTypeaheadState(),
   })
   assert.equal(list.selection, null)
   assert.equal(list.keys(key("char", { text: "d" })), true)
