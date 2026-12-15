@@ -53,3 +53,80 @@ test("an agent picks a row by its value", () => {
   assert.equal(table?.state.value, "b")
   assert.equal(table?.items[1]?.label, "test-unit-and-integration · failed · 41s")
 })
+
+test("typeahead reads each row's label once, so a miss on a large table stays quick", () => {
+  const many: TableRow[] = []
+  for (let index = 0; index < 20000; index++) {
+    many.push({ value: `r${index}`, cells: [`Row ${index}`, "x"] })
+  }
+  const app = createTestApp({
+    columns: 20,
+    rows: 5,
+    view: (frame) =>
+      Table.Root(frame, { id: "many", columns: [{ label: "Name" }], rows: many }, (root) =>
+        Table.Content(root, frame.rect),
+      ),
+  })
+  const started = Date.now()
+  app.press("z")
+  const took = Date.now() - started
+  assert.ok(took < 400, `a typed letter with no match took ${took}ms`)
+})
+
+test("Shift with a typed letter moves the highlight without extending the selection", () => {
+  const picked: string[][] = []
+  const app = createTestApp({
+    columns: 30,
+    rows: 4,
+    view: (frame) =>
+      Table.Root(
+        frame,
+        {
+          id: "runs",
+          columns,
+          rows,
+          selectionMode: "multiple",
+          onSelectedValuesChange: (values) => picked.push([...values]),
+        },
+        (root) => Table.Content(root, frame.rect),
+      ),
+  })
+  app.press("enter")
+  assert.deepEqual(picked, [["a"]])
+  app.press("shift+b")
+  assert.deepEqual(picked, [["a"]], "typed letters only move the highlight")
+})
+
+test("rows added or removed in place are reached by the keys", () => {
+  const live: TableRow[] = [
+    { value: "a", cells: ["Alpha"] },
+    { value: "b", cells: ["Bravo"] },
+  ]
+  const highlighted: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Table.Root(
+        frame,
+        {
+          id: "live",
+          columns: [{ label: "Name" }],
+          rows: live,
+          onHighlight: (value) => highlighted.push(value),
+        },
+        (root) => Table.Content(root, frame.rect),
+      ),
+  })
+  live.push({ value: "c", cells: ["Charlie"] })
+  app.press("end")
+  assert.equal(highlighted.at(-1), "c", "a row added in place is reached")
+  live.splice(1, 1)
+  app.press("home")
+  app.press("end")
+  assert.equal(highlighted.at(-1), "c", "a row removed in place is gone")
+  live.pop()
+  app.press("home")
+  app.press("end")
+  assert.equal(highlighted.at(-1), "a")
+})

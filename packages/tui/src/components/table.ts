@@ -175,16 +175,37 @@ function createTable() {
         }
         return known
       }
-      // The rows' values, built once per `rows` array rather than per key.
-      let valueRows: readonly TableRow[] | undefined
-      let valueList: readonly string[] = NO_VALUES
+      // The rows' values, refreshed in place: an array changed in place is seen by the next key,
+      // and a key that moves the highlight allocates nothing.
+      const valueList: string[] = []
+      const valueLabels = new Map<string, string>()
+      let labelsReady = true
       function rowValues() {
         const list = rows()
-        if (list !== valueRows) {
-          valueRows = list
-          valueList = list.map((row) => row.value)
+        if (valueList.length !== list.length) {
+          valueList.length = list.length
         }
+        for (let index = 0; index < list.length; index++) {
+          const row = list[index]
+          valueList[index] = row === undefined ? "" : row.value
+        }
+        labelsReady = false
         return valueList
+      }
+      /** A row's first cell, which typeahead matches. Read by the first typed letter of a key. */
+      function labelOf(value: string) {
+        if (!labelsReady) {
+          labelsReady = true
+          valueLabels.clear()
+          const list = rows()
+          for (let index = 0; index < list.length; index++) {
+            const row = list[index]
+            if (row !== undefined) {
+              valueLabels.set(row.value, row.cells[0] ?? row.value)
+            }
+          }
+        }
+        return valueLabels.get(value) ?? value
       }
       /**
        * The rows as the list behaviors read them. Typeahead matches a row's first cell, which is
@@ -195,10 +216,7 @@ function createTable() {
         values: rowValues,
         has: (value) => indexOf(value) >= 0,
         isDisabled: () => false,
-        labelOf: (value) => {
-          const row = rows()[indexOf(value)]
-          return row === undefined ? value : (row.cells[0] ?? value)
-        },
+        labelOf,
         rowIndexOf: (value) => indexOf(value),
       }
       const navigation = createNavigationState({ loop: () => context.props().loop ?? true })
@@ -300,7 +318,8 @@ function createTable() {
       const hooks: ListKeyHooks = {
         disabled: () => context.props().disabled === true,
         onMove: (value, key) => {
-          if (key.shift && selectionMode() === "multiple") {
+          // A typed letter moves the highlight; only a navigation key with Shift extends.
+          if (key.shift && key.name !== "char" && selectionMode() === "multiple") {
             selectionExtendTo(selection, selectionOptions, value, key)
           }
           moveTo(value, "list-navigation", key)
