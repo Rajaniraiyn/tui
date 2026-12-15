@@ -201,6 +201,10 @@ function createResize(options: ResizeOptions) {
   })
 
   function keys(key: Key, frame?: Frame) {
+    // Alt is the app's, as it is in every other behavior: Alt with an arrow is a shortcut.
+    if (key.alt) {
+      return false
+    }
     if (frame) {
       lastFrame = frame
     }
@@ -276,7 +280,7 @@ function createResize(options: ResizeOptions) {
       lastFrame = frame
       return drag.mouse(key, frame)
     },
-    /** Arrows, Shift with them, Home and End. True when the edge takes the key. */
+    /** Arrows, Shift with them, Home and End. Alt with them is the app's. True when the edge takes the key. */
     keys,
     /** Whether a drag is active. */
     isResizing: () => drag.isDragging(),
