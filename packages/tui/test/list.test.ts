@@ -55,6 +55,7 @@ function harness(
     wheelAsArrows?: boolean
     selectAll?: boolean
     cancelHighlight?: boolean
+    orientation?: "vertical" | "horizontal" | "both"
     onEnter?: (current: string, key: Key) => boolean
   } = {},
 ) {
@@ -86,12 +87,13 @@ function harness(
     typeahead: () => createTypeaheadState(),
     activation: () => options.activation ?? "manual",
     loop: () => options.loop ?? false,
+    orientation: () => options.orientation ?? "vertical",
     multipleClick: () => options.multipleClick ?? "replace",
     wheelAsArrows: () => options.wheelAsArrows === true,
     selectAll: () => options.selectAll !== false,
     onEnter: options.onEnter,
   })
-  return { list, state, changes }
+  return { list, state, changes, options }
 }
 
 test("current takes the selected value, the highlight, then the first enabled item", () => {
@@ -105,6 +107,14 @@ test("current takes the selected value, the highlight, then the first enabled it
   assert.equal(run.list.current(), "c", "a disabled highlight falls back to the selection")
   run.state.selected = []
   assert.equal(run.list.current(), "a")
+})
+
+test("the arrows follow the orientation its owner returns after the list is created", () => {
+  const run = harness()
+  assert.equal(run.list.keys(key("right")), false, "a vertical list leaves Right to the app")
+  run.options.orientation = "both"
+  assert.equal(run.list.keys(key("right")), true)
+  assert.equal(run.state.highlighted, "c", "Right moves down, past the disabled Bravo")
 })
 
 test("navigation skips disabled items and loops when asked", () => {

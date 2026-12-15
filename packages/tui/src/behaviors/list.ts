@@ -327,7 +327,7 @@ function createList(options: ListBehaviorOptions) {
   const highlighted = options.highlighted
   const navigation = createNavigationState({
     loop: options.loop ?? (() => false),
-    orientation: options.orientation?.() ?? "vertical",
+    orientation: () => options.orientation?.() ?? "vertical",
   })
   const typeahead = options.typeahead === undefined ? null : options.typeahead()
   const view = createListViewState()

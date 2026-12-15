@@ -452,3 +452,30 @@ test("the keys and typeahead skip a disabled node", () => {
   app.press("enter")
   assert.deepEqual(picks, ["c"])
 })
+
+test("the keys stop at a disabled node below the fold", () => {
+  const rows: readonly TreeItem[] = [
+    { value: "a", label: "Alpha" },
+    { value: "b", label: "Bravo" },
+    { value: "c", label: "Charlie" },
+    { value: "d", label: "Delta" },
+    { value: "e", label: "Echo", disabled: true },
+  ]
+  const highlighted: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame: Frame) =>
+      Tree.Root(
+        frame,
+        { items: rows, loop: false, onHighlight: (value) => highlighted.push(value) },
+        (root) => Tree.Content(root, frame.rect),
+      ),
+  })
+  for (let press = 0; press < 4; press++) {
+    app.press("down")
+  }
+  assert.ok(!highlighted.includes("e"), `Echo is disabled, drawn or not: ${highlighted.join(",")}`)
+  assert.equal(highlighted.at(-1), "d")
+  assert.deepEqual(app.screen(), ["  Bravo", "  Charlie", "  Delta"], "the view stays on Delta")
+})

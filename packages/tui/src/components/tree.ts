@@ -216,7 +216,7 @@ function createTree() {
       const source: ListSource = {
         values,
         has: (value) => cachedByValue.has(value),
-        isDisabled: context.isDisabled,
+        isDisabled: (value) => row(value)?.disabled === true,
         labelOf: (value) => cachedByValue.get(value)?.label ?? value,
         rowIndexOf: (value) => {
           const all = rows()
