@@ -125,4 +125,4 @@ A component that needs less than the whole engine composes the same parts `creat
 
 ## Built-in components
 
-`Tree` draws its visible rows through `listResolved`, `listKeys`, `listSettle`, and `listWheel`. `Table` moves onto them next, then `Dialog` onto `createDismiss` and `createFocusTrap`. `Listbox`, `Select`, `RadioGroup`, and `CheckboxGroup` keep their own copies of this logic until their own change lands.
+`Tree` draws its visible rows through `listResolved`, `listKeys`, `listSettle`, and `listWheel`, and `Table` reads its rows the same way. `Listbox`, `Select`, `RadioGroup`, and `CheckboxGroup` keep their own copies of this logic until their own change lands, and `Dialog` moves onto `createDismiss` and `createFocusTrap` next.
