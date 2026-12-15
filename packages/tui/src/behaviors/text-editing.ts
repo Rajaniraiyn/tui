@@ -203,7 +203,9 @@ function wrapTextRows(value: string, columns: number, out: TextRow[] = []) {
           }
         }
       }
-      if (used + width > room && !space && at > rowStart) {
+      // A row keeps one space past its edge, so every index is on a row; the spaces after that
+      // one start the next row, so a run of them never draws past the room.
+      if (used + width > room && at > rowStart && (!space || used > room)) {
         const cut = breakAt > rowStart ? breakAt : at
         out.push({ start: rowStart, end: cut })
         used = widthOf(value.slice(cut, at))
