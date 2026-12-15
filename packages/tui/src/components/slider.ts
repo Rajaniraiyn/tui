@@ -10,7 +10,7 @@ import {
   type RootProps,
 } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
-import { widthOf } from "../text/text.ts"
+import { truncate, widthOf } from "../text/text.ts"
 import { skippable } from "./control.ts"
 
 const NONE: StyleInput = {}
@@ -245,11 +245,20 @@ function createSlider() {
         const value = part.state.value.get()
         const shown = part.props.format ? part.props.format(value) : String(value)
         const label = part.props.label ? part.props.label + gap : ""
-        const valueText = part.props.showValue === false ? "" : gap + shown
         const { x, y } = part.rect
         const columns = Math.max(0, part.rect.columns)
         const labelWidth = Math.min(widthOf(label), columns)
-        const valueWidth = Math.min(widthOf(valueText), Math.max(0, columns - labelWidth))
+        const valueRoom = Math.max(0, columns - labelWidth)
+        // The value takes the room the label leaves it: drawn whole it would overdraw the label,
+        // and one wider than the rect would lose its own first characters to the left edge. The
+        // gap goes before any digit does.
+        const valueText =
+          part.props.showValue === false
+            ? ""
+            : widthOf(gap + shown) <= valueRoom
+              ? gap + shown
+              : truncate(shown, valueRoom)
+        const valueWidth = widthOf(valueText)
         text(part.frame, x, y, label, styleOf(disabled ? theme.disabled : theme.muted), part.rect)
         // In a rect with no rows there is no track to draw or to click.
         if (part.rect.rows > 0) {
