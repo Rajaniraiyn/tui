@@ -318,8 +318,10 @@ function createTable() {
       const hooks: ListKeyHooks = {
         disabled: () => context.props().disabled === true,
         onMove: (value, key) => {
-          // A typed letter moves the highlight; only a navigation key with Shift extends.
-          if (key.shift && key.name !== "char" && selectionMode() === "multiple") {
+          // A typed letter only moves the highlight; a navigation key with Shift also extends,
+          // and Ctrl+N and Ctrl+P are navigation keys even though they arrive as characters.
+          const typing = key.name === "char" && !key.ctrl && !key.alt
+          if (key.shift && !typing && selectionMode() === "multiple") {
             selectionExtendTo(selection, selectionOptions, value, key)
           }
           moveTo(value, "list-navigation", key)

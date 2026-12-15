@@ -130,3 +130,29 @@ test("rows added or removed in place are reached by the keys", () => {
   app.press("end")
   assert.equal(highlighted.at(-1), "a")
 })
+
+test("Shift with Ctrl+N extends the selection, because it is still a navigation key", () => {
+  const picked: string[][] = []
+  const app = createTestApp({
+    columns: 30,
+    rows: 4,
+    view: (frame) =>
+      Table.Root(
+        frame,
+        {
+          id: "runs",
+          columns,
+          rows,
+          selectionMode: "multiple",
+          onSelectedValuesChange: (values) => picked.push([...values]),
+        },
+        (root) => Table.Content(root, frame.rect),
+      ),
+  })
+  app.press("enter")
+  assert.deepEqual(picked, [["a"]])
+  app.press("ctrl+shift+n")
+  assert.deepEqual(picked, [["a"], ["a", "b"]], "Ctrl+N moves down, and Shift extends")
+  app.press("ctrl+shift+p")
+  assert.deepEqual(picked, [["a"], ["a", "b"], ["a"]], "Ctrl+P moves back up, shrinking it")
+})
