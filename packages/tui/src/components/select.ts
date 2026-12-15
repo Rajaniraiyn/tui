@@ -64,6 +64,19 @@ function itemsOf(props: SelectProps) {
   return props.items ?? NO_ITEMS
 }
 
+/**
+ * Where `value` sits among `items`, or -1. A hole in the array is no item, not an error, and it
+ * allocates nothing, so the keys can read it.
+ */
+function positionOf(items: readonly ListboxItem[], value: string) {
+  for (let index = 0; index < items.length; index++) {
+    if (items[index]?.value === value) {
+      return index
+    }
+  }
+  return -1
+}
+
 // Where `value` sits in the frame's items, or -1: each value is looked for once a frame rather
 // than once a row, and the answers are dropped when the frame or the items change.
 function indexOf(state: SelectState, items: readonly ListboxItem[], value: string, frame: number) {
@@ -76,13 +89,7 @@ function indexOf(state: SelectState, items: readonly ListboxItem[], value: strin
   if (known !== undefined) {
     return known
   }
-  let at = -1
-  for (let index = 0; index < items.length; index++) {
-    if (items[index]?.value === value) {
-      at = index
-      break
-    }
-  }
+  const at = positionOf(items, value)
   state.places.set(value, at)
   return at
 }
@@ -113,11 +120,11 @@ function currentOf(state: SelectState, props: SelectProps, frame: number) {
 /** The item the keys are on, read from the items as they are now: keys see an edit in place. */
 function currentNow(state: SelectState, items: readonly ListboxItem[]) {
   const highlighted = state.highlighted.get()
-  if (items.some((item) => item.value === highlighted)) {
+  if (positionOf(items, highlighted) >= 0) {
     return highlighted
   }
   const chosen = state.value.get()
-  if (items.some((item) => item.value === chosen)) {
+  if (positionOf(items, chosen) >= 0) {
     return chosen
   }
   return items[0]?.value || ""
@@ -168,7 +175,7 @@ function createSelect() {
       }
       function value() {
         const chosen = state.value.get()
-        return items().some((item) => item.value === chosen) ? chosen : ""
+        return positionOf(items(), chosen) >= 0 ? chosen : ""
       }
       /** The chosen value the frame drew, and the item its keys were on: one lookup a frame. */
       function drawnValue() {
@@ -211,11 +218,13 @@ function createSelect() {
           return opens ? openList(key) : false
         }
         // Navigation and typeahead read the items themselves, so an edit anywhere
-        // in an array changed in place is seen on the next key.
+        // in an array changed in place is seen on the next key. A hole in the array is no item,
+        // so the keys move past it rather than stop on it.
         const all = items()
         const at = current()
-        const from = all.findIndex((item) => item.value === at)
-        const index = navigationMoveIndex(navigation, all.length, from, key)
+        const missing = (position: number) => all[position] === undefined
+        const from = positionOf(all, at)
+        const index = navigationMoveIndex(navigation, all.length, from, key, missing)
         const moved = index === null ? null : (all[index]?.value ?? null)
         if (moved !== null) {
           state.highlighted.set(moved, "list-navigation", key)
@@ -296,7 +305,7 @@ function createSelect() {
           if (root.props.disabled === true) {
             return "it is disabled"
           }
-          if (!root.api.items().some((item) => item.value === value)) {
+          if (positionOf(root.api.items(), value) < 0) {
             return `no item "${value}"`
           }
           root.api.select(value)
@@ -304,7 +313,7 @@ function createSelect() {
         },
         highlight: (args) => {
           const value = args[0] ?? ""
-          if (!root.api.items().some((item) => item.value === value)) {
+          if (positionOf(root.api.items(), value) < 0) {
             return `no item "${value}"`
           }
           root.api.highlight(value)
