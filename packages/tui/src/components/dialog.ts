@@ -1,5 +1,6 @@
 import { instanceStyle } from "../app/theme.ts"
 import { paint } from "../app/frame.ts"
+import { createDismiss } from "../behaviors/dismiss.ts"
 import { drawBox } from "../draw/box.ts"
 import type { Key } from "../terminal/keys.ts"
 import {
@@ -41,10 +42,19 @@ function createDialog() {
         (props, open, details) => props.onOpenChange?.(open, details),
       ),
     }),
-    api: (_context, state) => ({
-      open: () => state.open.set(true, "imperative", null),
-      close: () => state.open.set(false, "imperative", null),
-    }),
+    api: (context, state) => {
+      const dismiss = createDismiss({
+        open: () => state.open.get(),
+        close: (reason, key) => state.open.set(false, reason, key),
+        dismissible: () => context.props().dismissible !== false,
+      })
+      return {
+        open: () => state.open.set(true, "imperative", null),
+        close: () => state.open.set(false, "imperative", null),
+        /** What Escape does while it's open, through the shared dismissal. */
+        escape: (key: Key) => dismiss.escape(key),
+      }
+    },
     agent: (root) => ({
       state: { open: root.state.open.get(), title: root.props.title ?? "" },
       items: [],
@@ -64,13 +74,7 @@ function createDialog() {
         trap: true,
         present: (content) => content.state.open.get(),
         keysFirst: (key, content) => content.props.keys?.(key) === true,
-        keys: (key, content) => {
-          if (key.name === "escape" && content.props.dismissible !== false) {
-            content.state.open.set(false, "escape-key", key)
-            return true
-          }
-          return false
-        },
+        keys: (key, content) => content.api.escape(key),
         decorate: (content) => {
           const theme = content.theme
           paint(content.frame, content.rect, content.style)
