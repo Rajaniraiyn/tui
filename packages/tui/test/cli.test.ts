@@ -87,8 +87,9 @@ function installShim(directory: string) {
     "dir",
   )
   mkdirSync(join(modules, ".bin"), { recursive: true })
+  symlinkSync(join(repositoryRoot, "node_modules", "scriptc"), join(modules, "scriptc"), "dir")
   symlinkSync(
-    join(repositoryRoot, "node_modules", "scriptc", "bin", "scriptc.exe"),
+    join(repositoryRoot, "node_modules", "scriptc", "launcher.mjs"),
     join(modules, ".bin", "scriptc"),
     "file",
   )
@@ -113,7 +114,7 @@ test("init writes app.ts and package.json", () => {
   assert.match(manifest.scripts?.check ?? "", /tui check/)
   assert.match(manifest.scripts?.start ?? "", /tui run/)
   assert.equal(manifest.dependencies?.tui, `^${packageVersion}`)
-  assert.equal(manifest.devDependencies?.scriptc, "0.5.2")
+  assert.equal(manifest.devDependencies?.scriptc, "0.6.0")
   assert.match(result.stdout, /npm install/)
 })
 
