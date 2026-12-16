@@ -75,7 +75,7 @@ function extendByKey<State extends TextCursor>(
   }
   const line = state.line
   const value = lines[line] ?? ""
-  if (key.name === "up" || key.name === "down") {
+  if ((key.name === "up" || key.name === "down") && !key.ctrl && !key.alt) {
     const target = line + (key.name === "up" ? -1 : 1)
     if (target >= 0 && target < lines.length) {
       const goal = state.goal < 0 ? widthOf(value.slice(0, state.cursor), ambiguous) : state.goal

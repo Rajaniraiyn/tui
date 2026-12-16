@@ -256,7 +256,7 @@ test("a paste replaces only whole clusters and keeps the range if none fit", () 
   assert.deepEqual(app.screen(), ["XA\u0301", ""])
 })
 
-test("newline and wrap markers cover one character, even on empty and full rows", () => {
+test("newline markers paint empty rows and never spill onto unselected characters at a clip edge", () => {
   const empty = textarea(8, 3, "A\n\nB")
   empty.keys("home", "shift+left")
   assert.equal(empty.copySelection(), "\n")
@@ -267,19 +267,44 @@ test("newline and wrap markers cover one character, even on empty and full rows"
     const app = textarea(3, 2, `a界${separator}b`)
     app.keys("left", "shift+left")
     assert.equal(app.copySelection(), separator)
-    assert.deepEqual(app.highlighted(), [1, 2])
+    assert.deepEqual(app.highlighted(), [])
   }
 })
 
-test("a pane never highlights a clipped character or an offscreen newline", () => {
-  const app = pane(3, ["abcdef", "ab界"])
-  app.keys("shift+end", "escape", "shift+left", "ctrl+insert")
+test("a pane never highlights a clipped character, space, or offscreen newline", () => {
+  const app = pane(3, ["abc def", "ab界"])
+  app.keys("shift+right", "shift+right", "shift+right", "escape", "shift+right", "ctrl+insert")
   assert.deepEqual(app.highlighted(), [])
-  app.keys("shift+right", "shift+right", "shift+end", "ctrl+insert")
-  assert.deepEqual(app.copied(), ["f", "\nab界"])
+  app.keys("shift+end", "shift+right", "shift+end", "ctrl+insert")
+  assert.deepEqual(app.copied(), [" ", " def\nab界"])
   assert.deepEqual([app.highlighted(), app.highlighted(1)], [[], [0, 1]])
-  app.resize(6, 2)
-  assert.deepEqual([app.highlighted(), app.highlighted(1)], [[5], [0, 1, 2, 3]])
+  app.resize(7, 2)
+  assert.deepEqual(
+    [app.highlighted(), app.highlighted(1)],
+    [
+      [3, 4, 5, 6],
+      [0, 1, 2, 3],
+    ],
+  )
+})
+
+test("shift+click on an unfocused part and foreign-button releases do not create or move selections", () => {
+  const app = mount(12, 2, (f) => {
+    input(
+      f,
+      { id: "a", selectable: true, defaultValue: "hello" },
+      { x: 0, y: 0, columns: 10, rows: 1 },
+    )
+    input(
+      f,
+      { id: "b", selectable: true, defaultValue: "world" },
+      { x: 0, y: 1, columns: 10, rows: 1 },
+    )
+  })
+  app.input("\x1b[<4;3;2M\x1b[<4;3;2m")
+  assert.equal(app.copySelection(), "")
+  app.input("\x1b[<0;2;2M\x1b[<32;4;2M\x1b[<2;8;2M\x1b[<2;8;2m")
+  assert.equal(app.copySelection(), "or")
 })
 
 test("pane selection scrolls with the keyboard and tracks edits between endpoints", () => {
@@ -300,6 +325,9 @@ test("pane selection scrolls with the keyboard and tracks edits between endpoint
   assert.equal(app.copySelection(), "")
   app.keys("shift+right")
   assert.equal(app.copySelection(), "r")
+  app.unhandled.length = 0
+  app.keys("ctrl+shift+up", "alt+shift+down")
+  assert.deepEqual(app.unhandled, ["up", "down"])
 })
 
 test("removing a blank line clears the range that ended on it", () => {

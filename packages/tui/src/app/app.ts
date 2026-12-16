@@ -691,9 +691,11 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
       const mouse = item.mouse
       if (
         mouse?.action === "drag" &&
+        mouse.button === "left" &&
         frame.dragBounds &&
         inside(frame.dragBounds, mouse.x, mouse.y) &&
-        items[index + 1]?.mouse?.action === "drag"
+        items[index + 1]?.mouse?.action === "drag" &&
+        items[index + 1]?.mouse?.button === "left"
       ) {
         continue
       }

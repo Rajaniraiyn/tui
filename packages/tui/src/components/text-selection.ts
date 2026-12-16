@@ -6,7 +6,7 @@ import type { Rect } from "../cells/cells.ts"
 import type { StyleInput } from "../cells/style.ts"
 import type { Part, RootProps } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
-import { clusterAt, clusterEnd, clusterWidth, isBreakingSpaceCode } from "../text/text.ts"
+import { clusterAt, clusterEnd, clusterWidth } from "../text/text.ts"
 
 type TextSource = string | readonly string[]
 
@@ -199,7 +199,7 @@ function startSelection<State extends TextCursor, Api, Props>(
     return false
   }
   const selection = liveSelection(state)
-  place(press.x - rect.x, press.y - rect.y, key.shift && !!selection, rect)
+  place(press.x - rect.x, press.y - rect.y, key.shift && part.focused && !!selection, rect)
   if (!selection) {
     return true
   }
@@ -211,13 +211,22 @@ function startSelection<State extends TextCursor, Api, Props>(
         clearSelection(selection)
         return false
       }
+      if (mouse.action === "move") {
+        return false
+      }
+      if (mouse.button !== "left" && mouse.button !== "none") {
+        if (mouse.action === "release") {
+          selection.capture = null
+        }
+        return false
+      }
       if (mouse.action === "release") {
         selection.capture = null
         if (!last) {
           return true
         }
       }
-      if (mouse.action !== "move" && (!last || mouse.x !== last.x || mouse.y !== last.y)) {
+      if (!last || mouse.x !== last.x || mouse.y !== last.y) {
         last = mouse
         const view = frame.dragBounds ?? rect
         place(mouse.x - view.x, mouse.y - view.y, true, view)
@@ -268,7 +277,6 @@ function drawTextRow<State extends TextCursor, Api, Props>(
   const right = Math.min(cells.columns, rect.x + rect.columns)
   let x = rect.x
   let left = -1
-  let previous = -1
   let at = start
   if (from === start && to === end && x >= 0 && after < right) {
     left = x
@@ -284,17 +292,11 @@ function drawTextRow<State extends TextCursor, Api, Props>(
     if (at >= from && x >= 0 && left < 0) {
       left = x
     }
-    previous = x
     x += width
     at = clusterEnd(packed)
   }
-  const space = from <= at && at < to && isBreakingSpaceCode(value.charCodeAt(at))
-  if ((newline && at === end) || space) {
-    if (x < right) {
-      text(frame, x, y, " ", selection.style, rect)
-    } else if (left < 0) {
-      left = previous
-    }
+  if (newline && at === end && x < right) {
+    text(frame, x, y, " ", selection.style, rect)
   }
   if (left >= 0) {
     const offset = y * cells.columns
