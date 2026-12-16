@@ -25,14 +25,14 @@ interface SelectionOptions {
 interface SelectionState {
   anchor: string
   base: readonly string[]
-  /** A snapshot of the selection this state wrote last, taken before an owner can change it. */
-  last: readonly string[] | null
   /** The selection an owner echoed last, still this state's when a newer write went unread. */
-  confirmed: readonly string[] | null
+  confirmed: string[] | null
+  /** Selections this state wrote that an owner has not echoed yet, oldest first. */
+  pending: string[][]
 }
 
 function createSelectionState(): SelectionState {
-  return { anchor: "", base: [], last: null, confirmed: null }
+  return { anchor: "", base: [], confirmed: null, pending: [] }
 }
 
 function selectedOf(options: SelectionOptions) {
@@ -88,17 +88,33 @@ function matchesValues(left: readonly string[] | null, right: readonly string[])
   }
   return inOrder || sameValues(left, right)
 }
-/** The selection now, recording it as this state's echo when an owner returned what it wrote last. */
+/** The selection now, confirming the first pending write an owner echoed and dropping older ones. */
 function observedSelection(state: SelectionState, options: SelectionOptions) {
   const selected = options.selected()
-  if (matchesValues(state.last, selected)) {
-    state.confirmed = state.last
+  if (matchesValues(state.confirmed, selected)) {
+    return selected
+  }
+  for (let index = 0; index < state.pending.length; index++) {
+    const proposal = state.pending[index]
+    if (matchesValues(proposal, selected)) {
+      state.confirmed = proposal
+      state.pending.splice(0, index + 1)
+      break
+    }
   }
   return selected
 }
+/** Records a write an owner has not echoed yet, skipping an unchanged repeat. */
+function queuePending(state: SelectionState, snapshot: string[]) {
+  const last = state.pending[state.pending.length - 1]
+  if (last !== undefined && matchesValues(last, snapshot)) {
+    return
+  }
+  state.pending.push(snapshot)
+}
 /**
  * Stores a selection that replaces the range's base, keeping a copy the owner cannot edit and
- * dropping the echo, which belonged to the base being replaced.
+ * dropping earlier writes, which belonged to the base being replaced.
  */
 function replaceBase(
   state: SelectionState,
@@ -114,8 +130,8 @@ function replaceBase(
   }
   state.anchor = anchor
   state.base = held
-  state.last = held
   state.confirmed = null
+  state.pending = [held]
   return true
 }
 
@@ -250,9 +266,11 @@ function selectionExtendTo(
   if (changed) {
     state.anchor = from
     state.base = kept
-    state.last = snapshot
-    if (!own) {
+    if (own) {
+      queuePending(state, snapshot)
+    } else {
       state.confirmed = null
+      state.pending = [snapshot]
     }
   }
   return changed

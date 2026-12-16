@@ -215,6 +215,56 @@ test("createSelection keeps its base when an owner ignores or refuses a write", 
   assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c"])
 })
 
+test("createSelection keeps the base when an owner echoes an earlier range proposal", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d"])
+  selection.selectOnly("a", null)
+  owner.applies = false
+  selection.extendTo("c", null)
+  selection.extendTo("d", null)
+  owner.selected = ["a", "b", "c"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
+  owner.selected = ["a", "b", "c", "d"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
+  owner.selected = ["c"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c"])
+  owner.selected = ["a", "b", "c", "d"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c", "d"])
+  selection.selectOnly("a", null)
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c", "d"])
+})
+
+test("createSelection consumes pending range proposals oldest first", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d"])
+  selection.selectOnly("a", null)
+  owner.applies = false
+  selection.extendTo("c", null)
+  selection.extendTo("d", null)
+  selection.extendTo("c", null)
+  owner.selected = ["a", "b", "c"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
+  owner.selected = ["a", "b", "c", "d"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
+})
+
+test("createSelection keeps pending proposals while the owner echoes the confirmed selection", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d"])
+  selection.selectOnly("a", null)
+  owner.applies = false
+  selection.extendTo("c", null)
+  selection.extendTo("a", null)
+  selection.extendTo("a", null)
+  owner.selected = ["a", "b", "c"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
+})
+
 test("createSelection treats an owner's edit of the values it was handed as external", () => {
   const { owner, selection } = controlled(["a", "b", "c", "d"])
   selection.extendTo("b", null)
