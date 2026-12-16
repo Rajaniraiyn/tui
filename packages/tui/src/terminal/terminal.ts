@@ -158,6 +158,8 @@ function pasteFramed() {
 // Shift+Enter and Escape arrive as keys of their own. A terminal without the protocol ignores it.
 const ENTER = "\x1b[?1049h\x1b[?2004h\x1b[>1u\x1b[H\x1b[2J"
 const LEAVE = "\x1b[0m\x1b[?25h\x1b[<u\x1b[?1007l\x1b[?2004l\x1b[?1049l"
+// The terminal's default cursor shape, for an app that set one: DECSCUSR 0.
+const CURSOR_DEFAULT = "\x1b[0 q"
 // Alternate scroll mode: in the alternate screen, the wheel arrives as Up/Down (and Left/Right)
 // arrow keys, so the focused part scrolls without the terminal selecting text. xterm, Ghostty and
 // iTerm2 honor it; kitty and WezTerm do it themselves, and Terminal.app has a profile setting.
@@ -785,6 +787,7 @@ type Terminal = ReturnType<typeof bindTerminal>
 export {
   base64,
   bindTerminal,
+  CURSOR_DEFAULT,
   LEAVE,
   MOUSE_OFF,
   type MouseOptions,

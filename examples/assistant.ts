@@ -415,8 +415,8 @@ function view(frame: Frame) {
         // The placeholder starts a cell in, clear of the caret.
         text(frame, left + 5, strip.y + 1, "Ask about this codebase", raisedFaint)
       }
-      // The app draws its own caret where the terminal's would be.
-      caret = frame.cursor
+      // The app draws its own caret where the terminal's would be, as its own two numbers.
+      caret = frame.cursor === null ? null : { x: frame.cursor.x, y: frame.cursor.y }
       frame.cursor = null
 
       const transcript = { x: left, y: 3, columns: width, rows: strip.y - 4 }

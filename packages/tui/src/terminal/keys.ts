@@ -406,12 +406,13 @@ function isTyped(item: Key) {
 interface KeyReaderOptions {
   /**
    * How long a lone Esc waits for the rest of a sequence before it's delivered as `escape`:
-   * 25 ms unless set.
+   * 25 ms unless set. Zero delivers it at the end of its read, so a split sequence can't arrive.
    */
   escapeDelay?: number
   /**
    * How long an unfinished CSI, SS3, OSC, or APC prefix waits for its rest before it's discarded:
-   * 250 ms unless set. A started paste waits for its end marker however long it takes.
+   * 250 ms unless set. A started paste waits for its end marker however long it takes. Zero
+   * discards the prefix at the end of its read.
    */
   sequenceDelay?: number
 }
@@ -428,6 +429,9 @@ function createKeyReader(options: KeyReaderOptions = {}) {
   const sequenceDelay = options.sequenceDelay ?? 250
   let pasting = false
   let pasted = ""
+  // A reply too long to hold is dropped up to its terminator: an OSC's BEL or ST, an APC's ST.
+  // "" when nothing is being discarded.
+  let discarding = ""
   let held = ""
   // How long the held prefix waits: `escapeDelay` for a lone Esc, otherwise `sequenceDelay`.
   let heldDelay = 0
@@ -494,6 +498,21 @@ function createKeyReader(options: KeyReaderOptions = {}) {
         index = close + PASTE_END.length
         continue
       }
+      if (discarding) {
+        const st = chunk.indexOf("\x1b\\", index)
+        const bell = discarding === "osc" ? chunk.indexOf("\x07", index) : -1
+        const close = st < 0 ? bell : bell < 0 ? st : Math.min(st, bell)
+        if (close < 0) {
+          // A split ST's first half waits whole for the next read.
+          if (chunk.length > index && chunk.endsWith(ESC)) {
+            holdFor(ESC, sequenceDelay)
+          }
+          break
+        }
+        discarding = ""
+        index = close + (close === bell ? 1 : 2)
+        continue
+      }
       if (chunk.startsWith(PASTE_START, index)) {
         pasting = true
         index += PASTE_START.length
@@ -506,6 +525,8 @@ function createKeyReader(options: KeyReaderOptions = {}) {
             holdFor(chunk.slice(index), sequenceDelay)
             break
           }
+          // Past what can be held: drop the rest up to its ST rather than type it.
+          discarding = "apc"
           index += 2
           continue
         }
@@ -522,6 +543,8 @@ function createKeyReader(options: KeyReaderOptions = {}) {
             holdFor(chunk.slice(index), sequenceDelay)
             break
           }
+          // Past what can be held: drop the rest up to its BEL or ST rather than type it.
+          discarding = "osc"
           index += 2
           continue
         }
@@ -646,21 +669,43 @@ function createKeyReader(options: KeyReaderOptions = {}) {
       // A held Esc, Alt+Escape or SS3 introducer is a key of its own when nothing else was typed.
       heldAlone = typed === 0
     }
+    if (held && heldDelay === 0) {
+      // A delay of zero has no deadline to wait for: what the read held back comes with it.
+      for (const item of flush()) {
+        keys.push(item)
+      }
+    }
     return keys
   }
 
   /** How long to wait after a read before calling `flush`, or 0 when no deadline is running. */
   function flushDelay() {
+    if (discarding) {
+      // A reply that's still arriving gets the same deadline, so a terminator that never comes
+      // can't swallow what's typed after it.
+      return sequenceDelay
+    }
     return held ? heldDelay : 0
   }
 
   /**
    * Releases what a read held back: a lone Esc becomes `escape`, a held SS3 introducer becomes
-   * Alt+Shift+O, and an unfinished CSI, OSC, or APC prefix is discarded. A paste that's still
-   * arriving is left alone.
+   * Alt+Shift+O, and an unfinished CSI, OSC, or APC prefix is discarded. A reply past its hold cap
+   * stops being discarded: what follows it is read as keys again. A paste that's still arriving is
+   * left alone.
    */
   function flush() {
-    if (!held || pasting) {
+    if (pasting) {
+      return []
+    }
+    if (discarding) {
+      discarding = ""
+      held = ""
+      heldDelay = 0
+      heldAlone = false
+      return []
+    }
+    if (!held) {
       return []
     }
     const prefix = held

@@ -4,6 +4,23 @@ import { createKeyReader, matchesShortcut } from "../src/index.ts"
 
 const read = (input: string) => createKeyReader().read(input)
 const names = (input: string) => read(input).map((key) => key.name)
+const keyNames = (items: { name: string }[]) => items.map((item) => item.name)
+
+/** A reader fed an oversize reply in `step` sized reads, with the keys it produced by name. */
+function fixedReply(intro: string, body: string, step: number, end: string) {
+  const reader = createKeyReader()
+  const keys: string[] = []
+  for (let at = 0; at < body.length; at += step) {
+    const start = at === 0 ? intro : ""
+    for (const item of reader.read(start + body.slice(at, at + step))) {
+      keys.push(item.ctrl && item.name === "char" ? `ctrl+${item.base}` : item.name)
+    }
+  }
+  for (const name of keyNames(reader.read(end))) {
+    keys.push(name)
+  }
+  return { reader, keys }
+}
 
 test("keys, modifiers and sequences", () => {
   assert.deepEqual(names("\x1b[A\x1b[1;5C\x1b[5~\x1bOP\x1b[Z"), [
@@ -88,6 +105,28 @@ test("a lone Esc is held for its deadline, then comes as Escape", () => {
   assert.equal(escape?.alone, true)
   assert.equal(reader.flushDelay(), 0)
   assert.deepEqual(reader.flush(), [], "nothing is released twice")
+})
+
+test("a zero escape delay delivers a lone Esc with its read", () => {
+  const reader = createKeyReader({ escapeDelay: 0 })
+  const [escape] = reader.read("\x1b")
+  assert.equal(escape?.name, "escape")
+  assert.equal(escape?.alone, true)
+  assert.equal(reader.flushDelay(), 0, "nothing waits for a deadline")
+  const [letter] = reader.read("a")
+  assert.equal(letter?.name, "char")
+  assert.ok(!letter?.alt, "the next key isn't Alt-held")
+})
+
+test("a zero sequence delay releases an unfinished sequence with its read", () => {
+  const reader = createKeyReader({ sequenceDelay: 0 })
+  assert.deepEqual(reader.read("\x1b["), [], "an unfinished CSI is discarded at once")
+  assert.equal(reader.flushDelay(), 0)
+  const [letter] = reader.read("a")
+  assert.equal(letter?.name, "char")
+  assert.ok(!letter?.alt)
+  const [recovered] = createKeyReader({ sequenceDelay: 0 }).read("\x1bO")
+  assert.ok(recovered && matchesShortcut(recovered, "alt+shift+o"), "a held ESC O still arrives")
 })
 
 test("a partial CSI waits longer than a lone Esc and is discarded, not typed", () => {
@@ -238,6 +277,61 @@ test("a reply is kept whole across reads and never typed", () => {
   assert.equal(reply.name, "reply")
   assert.equal(reply.text, "11;rgb:ffff/ffff/ffff")
   assert.equal(typed.alone, true)
+})
+
+test("an oversize OSC reply is discarded whole, not typed", () => {
+  const { reader, keys } = fixedReply("\x1b]", "x".repeat(2000), 64, "\x07")
+  assert.deepEqual(keys, [], "the body never becomes keys")
+  assert.deepEqual(keyNames(reader.read("y")), ["char"], "the key after the terminator arrives")
+})
+
+test("an oversize reply holds its control bytes back", () => {
+  const body = "x".repeat(1500) + "\x03" + "x".repeat(1500)
+  const { keys } = fixedReply("\x1b]", body, 100, "\x07")
+  assert.deepEqual(keys, [], "a control byte in the body is not Ctrl+C")
+})
+
+test("an oversize APC reply is discarded up to its ST", () => {
+  const { reader, keys } = fixedReply("\x1b_", "G".repeat(8000), 200, "\x1b\\")
+  assert.deepEqual(keys, [])
+  assert.deepEqual(keyNames(reader.read("y")), ["char"])
+})
+
+test("an oversize reply finds its ST split across reads", () => {
+  const reader = createKeyReader()
+  assert.deepEqual(reader.read("\x1b]" + "x".repeat(400)), [])
+  assert.deepEqual(reader.read("\x1b"), [], "a trailing Esc is kept whole")
+  assert.equal(reader.flushDelay(), 250)
+  assert.deepEqual(keyNames(reader.read("\\y")), ["char"])
+})
+
+test("an oversize reply with no terminator still gets a flush deadline", () => {
+  const reader = createKeyReader()
+  assert.deepEqual(reader.read("\x1b]" + "x".repeat(400)), [])
+  assert.equal(reader.flushDelay(), 250, "the discard ends at the sequence deadline")
+  assert.deepEqual(reader.flush(), [])
+  assert.deepEqual(keyNames(reader.read("y")), ["char"], "text after it is typed again")
+
+  const apc = createKeyReader()
+  assert.deepEqual(apc.read("\x1b_" + "G".repeat(5000)), [])
+  assert.equal(apc.flushDelay(), 250)
+  assert.deepEqual(apc.flush(), [])
+  const [stop] = apc.read("\x03")
+  assert.ok(stop && matchesShortcut(stop, "ctrl+c"), "Ctrl+C isn't swallowed after the deadline")
+})
+
+test("a flush ends an oversize reply's discard", () => {
+  const reader = createKeyReader()
+  assert.deepEqual(reader.read("\x1b]" + "x".repeat(400)), [])
+  assert.deepEqual(reader.flush(), [])
+  const [typed] = reader.read("y")
+  assert.equal(typed?.name, "char")
+  assert.ok(!typed?.alt, "the held Esc went with the discard")
+
+  const held = createKeyReader()
+  assert.deepEqual(held.read("\x1b_" + "G".repeat(5000) + "\x1b"), [])
+  assert.deepEqual(held.flush(), [], "a trailing Esc in the discard isn't delivered")
+  assert.equal(held.read("y")[0]?.name, "char")
 })
 
 test("the kitty keyboard protocol's keys: Shift+Enter, Escape, Ctrl and Alt, and never Cmd as text", () => {

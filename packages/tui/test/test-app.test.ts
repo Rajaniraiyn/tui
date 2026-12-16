@@ -209,3 +209,27 @@ test("a test app reports a cell's pixel size, follows a resize, and falls back t
   assert.equal(unknown.frame.cellSize, null)
   assert.equal(unknown.frame.pixelSize, null)
 })
+
+test("a view that fills the style table is drawn again from the table that's left", () => {
+  let filled = false
+  const app = createTestApp({
+    columns: 6,
+    rows: 1,
+    view: (frame) => {
+      text(frame, 0, 0, "ok", { fg: "#ff0000" })
+      if (!filled) {
+        filled = true
+        // More styles than the table holds, once: the frame drawn before it filled holds ids
+        // the table no longer has.
+        for (let index = 0; index < 200_000; index++) {
+          frame.styles.style({
+            fg: `#${((index * 2654435761) & 0xffffff).toString(16).padStart(6, "0")}`,
+          })
+        }
+      }
+    },
+  })
+  assert.deepEqual(app.screen(), ["ok"])
+  assert.ok(app.frame.styles.foregrounds.length < 200_000, "the table keeps only what it can hold")
+  assert.equal(app.cell(0, 0).fg, "#ff0000", "the cell's style is the one the view asked for")
+})

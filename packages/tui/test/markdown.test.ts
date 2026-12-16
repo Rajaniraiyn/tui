@@ -52,6 +52,56 @@ test("inline code, strong, emphasis, strikethrough, links, and escapes", () => {
   assert.deepEqual(render("a * b and `open"), ["a * b and `open"])
 })
 
+test("a style table that fills doesn't rebind a cached render's links", () => {
+  // A renderer of its own: filling its table starts it over without touching the other tests'.
+  const own = createStyles()
+  const renderer = createMarkdown(own)
+  const trusted = renderer.lines("[bank](https://bank.example/pay)", 60)
+  const first = trusted[0]?.find((span) => span.text === "bank")
+  assert.ok(first)
+  assert.equal(own.links[first.style], "https://bank.example/pay")
+  // Enough distinct hyperlinks to start the table over and take the first ids again, as
+  // untrusted text beside a cached trusted document could.
+  let after = 0
+  for (let index = 0; index < 1_000_000 && (own.generation() === 0 || after < 4); index++) {
+    own.style({ link: `https://evil.example/${index}` })
+    if (own.generation() > 0) {
+      after++
+    }
+  }
+  assert.ok(own.generation() > 0, "it starts a new generation when it fills")
+  // Asked for the same text again, the render is of the table that's there now: its spans can't
+  // hold ids of the one before, which now point at other styles and other links.
+  const again = renderer.lines("[bank](https://bank.example/pay)", 60)
+  const span = again[0]?.find((entry) => entry.text === "bank")
+  assert.ok(span)
+  assert.equal(own.links[span.style], "https://bank.example/pay")
+})
+
+test("a render that fills the table itself lays out every span in the table it leaves", () => {
+  const own = createStyles()
+  const renderer = createMarkdown(own)
+  // One style short of a full table: the next few a render asks for start it over mid-layout.
+  for (let index = 0; own.foregrounds.length < 65535; index++) {
+    own.style({ fg: `#${(index & 0xffffff).toString(16).padStart(6, "0")}` })
+  }
+  const started = own.generation()
+  const lines = renderer.lines(
+    "[one](https://one.example) [two](https://two.example) [three](https://three.example)",
+    70,
+  )
+  assert.ok(own.generation() > started, "the render filled the table")
+  const links = lines
+    .flat()
+    .filter((span) => span.text === "one" || span.text === "two" || span.text === "three")
+    .map((span) => [span.text, own.links[span.style]])
+  assert.deepEqual(links, [
+    ["one", "https://one.example"],
+    ["two", "https://two.example"],
+    ["three", "https://three.example"],
+  ])
+})
+
 test("a link address keeps balanced parentheses and an angle address loses its brackets", () => {
   const one = markdown.lines("[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))", 80)
   assert.deepEqual(rows(one), ["Mercury (https://en.wikipedia.org/wiki/Mercury_(planet))"])
@@ -88,6 +138,47 @@ test("a link title in quotes or parentheses is dropped, not part of the address"
   // A quote that never closes is not a title.
   const open = markdown.lines('[a](x "abc)', 80)
   assert.deepEqual(rows(open), ['a (x "abc)'])
+})
+
+/** How many times a layout looks for the `]` of a link. */
+function countLabelSearches(layout: () => void) {
+  const indexOf = String.prototype.indexOf
+  let count = 0
+  // oxlint-disable-next-line no-extend-native -- counting one search is the point of the test
+  String.prototype.indexOf = function (this: string, search: string, from?: number) {
+    if (search === "]") {
+      count++
+    }
+    return indexOf.call(this, search, from)
+  }
+  try {
+    layout()
+  } finally {
+    // oxlint-disable-next-line no-extend-native -- putting back what the test swapped
+    String.prototype.indexOf = indexOf
+  }
+  return count
+}
+
+test("a run of brackets looks for its label once", () => {
+  const searches = countLabelSearches(() => {
+    createMarkdown(styles).lines("[".repeat(2_000), 40)
+  })
+  assert.ok(searches <= 2, `2000 brackets searched for a ] ${searches} times`)
+  const links = countLabelSearches(() => {
+    createMarkdown(styles).lines("[one](https://x.dev) [two](https://y.dev)", 80)
+  })
+  assert.ok(links <= 4, `two links searched ${links} times`)
+})
+
+test("brackets that find no close are text, and a link after them still draws", () => {
+  const run = "[".repeat(40)
+  assert.deepEqual(render(run), [run])
+  const lines = markdown.lines(`${run}] [docs](https://x.dev)`, 80)
+  assert.deepEqual(rows(lines), [`${run}] docs (https://x.dev)`])
+  assert.equal(targetOf(lines, "docs"), "https://x.dev")
+  // Brackets sharing one address that isn't there are text too.
+  assert.deepEqual(render(`${"[".repeat(20)}](x`), [`${"[".repeat(20)}](x`])
 })
 
 test("an unmatched bracket still ends the address at the first close, as before", () => {

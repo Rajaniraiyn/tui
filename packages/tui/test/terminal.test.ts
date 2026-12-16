@@ -154,6 +154,22 @@ test("a read that completes the sequence cancels the lone Esc deadline", () => {
   }
 })
 
+test("an app's cursor shape goes back when it stops", () => {
+  const stream = fakeTerminal()
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    view: (frame) => {
+      text(frame, 0, 0, "hi")
+      frame.cursor = { x: 1, y: 0, shape: "bar" }
+    },
+  })
+  const drawn = stream.text()
+  assert.match(drawn, /\x1b\[5 q/, "the shape is written with the frame")
+  app.stop()
+  assert.match(stream.text().slice(drawn.length), /\x1b\[0 q/, "and given back as it stops")
+})
+
 test("a terminal focus report reaches the app's onFocusChange", () => {
   const stream = fakeTerminal()
   const seen: boolean[] = []
@@ -168,6 +184,31 @@ test("a terminal focus report reaches the app's onFocusChange", () => {
   stream.send("\x1b[I\x1b[O")
   app.stop()
   assert.deepEqual(seen, [true, true, false], "focus and blur, in order")
+})
+
+test("an escapeDelay of zero delivers a lone Esc without a timer", () => {
+  mock.timers.enable({ apis: ["setTimeout"] })
+  const stream = fakeTerminal()
+  const names: string[] = []
+  const app = runApp({
+    output: stream.output,
+    input: stream.input,
+    view: () => {},
+    keyDelays: { escapeDelay: 0 },
+    keys: (key) => {
+      names.push(key.alt ? `alt+${key.name}` : key.name)
+      return true
+    },
+  })
+  try {
+    stream.send("\x1b")
+    assert.deepEqual(names, ["escape"], "delivered with its read, before any timer")
+    stream.send("a")
+    assert.deepEqual(names, ["escape", "char"], "and the next key isn't Alt-held")
+  } finally {
+    app.stop()
+    mock.timers.reset()
+  }
 })
 
 test("keyDelays reaches the reader runApp makes", () => {

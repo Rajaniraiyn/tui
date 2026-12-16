@@ -50,15 +50,23 @@ function wordAfter(text: string, index: number) {
   return at
 }
 
+// One walk of the clusters up to the cursor: the word before it, in time linear in the line.
 function wordBefore(text: string, index: number) {
-  let at = index
-  while (at > 0 && !isWordChar(text[before(text, at)] ?? "")) {
-    at = before(text, at)
+  let at = 0
+  let start = 0
+  let ended = 0
+  let word = false
+  while (at < index && at < text.length) {
+    const next = isWordChar(text[at] ?? "")
+    if (next && !word) {
+      start = at
+    } else if (!next && word) {
+      ended = start
+    }
+    word = next
+    at = clusterEnd(clusterAt(text, at))
   }
-  while (at > 0 && isWordChar(text[before(text, at)] ?? "")) {
-    at = before(text, at)
-  }
-  return at
+  return word ? start : ended
 }
 
 function editText(state: TextEditingState, key: Key) {
