@@ -310,7 +310,11 @@ function cellText(cells: Cells, at: number) {
     return ""
   }
   const value = cells.chars[at] ?? 0x20
-  return value >= CLUSTER ? (cells.clusters[value - CLUSTER] ?? "") : String.fromCodePoint(value)
+  return value >= CLUSTER
+    ? (cells.clusters[value - CLUSTER] ?? "\ufffd")
+    : value > 0x10ffff
+      ? "\ufffd"
+      : String.fromCodePoint(value)
 }
 
 /**
