@@ -83,10 +83,11 @@ test("a field replaces the selected graphemes once and preserves the suffix and 
   app.press("shift+left")
   app.press("shift+left")
   assert.deepEqual(changes, [])
-  assert.equal(app.cell(1, 0).bg, 4)
-  assert.equal(app.cell(2, 0).bg, 4)
-  assert.equal(app.cell(3, 0).fg, 2)
-  assert.equal(app.cell(3, 0).bold, true)
+  for (const x of [1, 2, 3]) {
+    const { fg, bg, bold } = app.cell(x, 0)
+    assert.deepEqual({ fg, bg, bold }, { fg: 2, bg: 4, bold: true })
+  }
+  assert.notEqual(app.cell(4, 0).bg, 4)
   app.press("backspace")
   app.press("ctrl+c")
   assert.deepEqual(app.copied(), ["界e\u0301"])
@@ -242,6 +243,44 @@ test("a release without a drag leaves the cursor ready for word selection", () =
   assert.deepEqual(app.screen(), ["one t!wo"])
 })
 
+test("releasing a drag after the input scrolls doesn't replace another character", () => {
+  let value = "abcdefghij"
+  const app = createTestApp({
+    columns: 6,
+    rows: 1,
+    mouse: true,
+    view: (frame) =>
+      Input.Root(
+        frame,
+        { value, selectable: true, onValueChange: (next) => (value = next) },
+        (root) => Input.Field(root, { ...frame.rect, columns: 5 }),
+      ),
+  })
+  app.press("home")
+  app.input(press(0, 0) + drag(5, 0) + release(5, 0))
+  app.type("X")
+  assert.equal(value, "Xfghij")
+})
+
+test("a textarea drag reaches the wrap boundary and stops on the last row dragged to", () => {
+  const app = createTestApp({
+    columns: 6,
+    rows: 3,
+    mouse: true,
+    view: (frame) =>
+      Textarea.Root(frame, { defaultValue: "abcdefghijklmnop", selectable: true }, (root) =>
+        Textarea.Field(root, { ...frame.rect, columns: 4, rows: 2 }),
+      ),
+  })
+  app.press("home")
+  app.input(press(0, 0) + drag(2, 0) + release(5, 0))
+  app.press("ctrl+c")
+  app.input(press(0, 0) + drag(1, 2))
+  app.input(release(1, 2))
+  app.press("ctrl+c")
+  assert.deepEqual(app.copied(), ["abcd", "abcdefghi"])
+})
+
 test("a drag in a horizontally scrolled input uses the visible graphemes and ends on blur", () => {
   let enable = true
   const app = createTestApp({
@@ -331,6 +370,33 @@ test("selecting only a newline leaves a visible mark on an empty row", () => {
   assert.notEqual(app.cell(1, 1).bg, 8)
   app.press("delete")
   assert.deepEqual(app.screen(), ["A", "B", ""])
+})
+
+test("a pane highlights only the visible part of the selected text", () => {
+  const app = createTestApp({
+    columns: 3,
+    rows: 2,
+    view: (frame) =>
+      ScrollArea.Root(frame, { lines: ["abcdef", "ab界"], selectable: true }, (root) =>
+        ScrollArea.Viewport(root, frame.rect),
+      ),
+  })
+  app.press("shift+end")
+  app.press("escape")
+  app.press("shift+left")
+  app.press("ctrl+c")
+  assert.notEqual(app.cell(2, 0).bg, 8)
+  app.press("shift+right")
+  app.press("shift+right")
+  app.press("shift+end")
+  app.press("ctrl+c")
+  assert.deepEqual(app.copied(), ["f", "\nab界"])
+  assert.notEqual(app.cell(2, 0).bg, 8)
+  assert.equal(app.cell(1, 1).bg, 8)
+  assert.notEqual(app.cell(2, 1).bg, 8)
+  app.resize(6, 2)
+  assert.equal(app.cell(5, 0).bg, 8)
+  assert.equal(app.cell(3, 1).bg, 8)
 })
 
 test("pane selection follows the keyboard across the viewport and survives appended lines", () => {

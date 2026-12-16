@@ -1,25 +1,17 @@
-import { text } from "../app/frame.ts"
-import { instanceStyle } from "../app/theme.ts"
 import { scrollIntoView } from "../behaviors/scroll.ts"
 import {
-  createMultilineEditing,
-  textIndexAt,
+  indexAtColumn,
+  multilineEditing,
   textRowOf,
   type TextRow,
   wrapTextRows,
 } from "../behaviors/text-editing.ts"
-import type { Rect } from "../cells/cells.ts"
-import { definePrimitive, type PrimitiveContext } from "../primitive/primitive.ts"
+import type { PrimitiveContext } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
 import { widthOf } from "../text/text.ts"
 import type { InputProps } from "./input.ts"
-import { fieldApi, fieldState, takesFieldKeys } from "./text-field.ts"
-import {
-  highlightSelection,
-  moveCursor,
-  prepareSelection,
-  startSelection,
-} from "./text-selection.ts"
+import { defineTextField, fieldApi, fieldState } from "./text-field.ts"
+import { drawTextRow } from "./text-selection.ts"
 
 /** @experimental */
 interface TextareaProps extends InputProps {
@@ -57,26 +49,23 @@ function cachedLayout(
   ambiguousWidth = cache.ambiguousWidth,
 ) {
   if (
-    cache.valid &&
-    cache.columns === columns &&
-    cache.value === value &&
-    cache.ambiguousWidth === ambiguousWidth
+    !cache.valid ||
+    cache.columns !== columns ||
+    cache.value !== value ||
+    cache.ambiguousWidth !== ambiguousWidth
   ) {
-    return cache.rows
+    wrapTextRows(value, columns, cache.rows, ambiguousWidth)
+    cache.value = value
+    cache.columns = columns
+    cache.ambiguousWidth = ambiguousWidth
+    cache.valid = true
   }
-  const rows = wrapTextRows(value, columns, cache.rows, ambiguousWidth)
-  cache.value = value
-  cache.columns = columns
-  cache.ambiguousWidth = ambiguousWidth
-  cache.rows = rows
-  cache.valid = true
-  return rows
+  return cache.rows
 }
 
 function createTextarea() {
-  return definePrimitive({
+  return defineTextField({
     name: "textarea",
-    raised: true,
     state: (context: PrimitiveContext<TextareaProps>) => ({
       ...fieldState(context),
       /** How wide the text was last drawn, for Up and Down. */
@@ -85,7 +74,9 @@ function createTextarea() {
       layout: { value: "", columns: 0, ambiguousWidth: 1, rows: [] as TextRow[], valid: false },
     }),
     api: (context, state) => {
-      const editing = createMultilineEditing()
+      const editing = multilineEditing((value, columns, width) =>
+        cachedLayout(state.layout, value, columns, width),
+      )
       return {
         ...fieldApi(
           context,
@@ -107,112 +98,33 @@ function createTextarea() {
         rows: (columns: number) => cachedLayout(state.layout, state.value.get(), columns).length,
       }
     },
-    agent: (root) => ({
-      state: { value: root.state.value.get(), placeholder: root.props.placeholder ?? "" },
-      items: [],
-      actions: {
-        setValue: (args) => {
-          root.api.setValue(args[0] ?? "")
-          return ""
-        },
-        submit: () => (root.api.submit() ? "" : "it has no onSubmit"),
-      },
-    }),
-    slots: (slot, Root) => {
-      const Field = slot("field", {
-        fill: true,
-        focusable: (field) => takesFieldKeys(field.props),
-        keys: (key, field) => field.api.edit(key) || (field.props.onKey?.(key) ?? false),
-        mouse: (key, field) => {
-          const mouse = key.mouse
-          if (
-            mouse?.action !== "press" ||
-            mouse.button !== "left" ||
-            !takesFieldKeys(field.props)
-          ) {
-            return false
-          }
-          const state = field.state
-          const value = state.value.get()
-          const at = (x: number, y: number, rect: Rect) => {
-            const rows = cachedLayout(
-              state.layout,
-              value,
-              Math.max(1, rect.columns),
-              field.frame.cells.ambiguousWidth,
-            )
-            const row = rows[Math.max(0, Math.min(rows.length - 1, state.offset + y - rect.y))]
-            return textIndexAt(value, row, x - rect.x, field.frame.cells.ambiguousWidth)
-          }
-          moveCursor(state, at(mouse.x, mouse.y, field.rect), key.shift)
-          startSelection(state.selection, (x, y, rect) => moveCursor(state, at(x, y, rect), true))
-          return true
-        },
-        draw: (field) => {
-          const { x, y, columns } = field.rect
-          const value = field.state.value.get()
-          prepareSelection(
-            field,
-            value,
-            field.props.error ? field.theme.destructive : field.props.style,
-          )
-          const cursor = Math.max(0, Math.min(value.length, field.state.cursor))
-          field.state.cursor = cursor
-          field.state.columns = Math.max(1, columns)
-          const placeholder = field.props.placeholder ?? ""
-          if (!value && placeholder) {
-            const muted = field.props.disabled === true ? field.theme.disabled : field.theme.muted
-            text(
-              field.frame,
-              x,
-              y,
-              placeholder,
-              field.props.style ? instanceStyle(muted, field.props.style) : muted,
-              field.rect,
-            )
-          }
-          const rows = cachedLayout(
-            field.state.layout,
-            value,
-            columns,
-            field.frame.cells.ambiguousWidth,
-          )
-          const at = textRowOf(rows, cursor)
-          const offset = scrollIntoView(field.state.offset, at, field.rect.rows, rows.length)
-          field.state.offset = offset
-          const theme = field.theme
-          const style =
-            field.props.disabled === true
-              ? instanceStyle(theme.disabled, field.props.style ?? {})
-              : field.props.error
-                ? theme.destructive
-                : field.style
-          for (let row = 0; row < field.rect.rows && offset + row < rows.length; row++) {
-            const { start, end } = rows[offset + row]
-            text(field.frame, x, y + row, value.slice(start, end), style, field.rect)
-            highlightSelection(field.state.selection, y + row, start, end)
-          }
-          if (field.focused && at >= offset && at < offset + field.rect.rows) {
-            const column = Math.min(
-              Math.max(0, columns - 1),
-              widthOf(value.slice(rows[at].start, cursor), field.frame.cells.ambiguousWidth),
-            )
-            field.frame.cursor = { x: x + column, y: y + at - offset }
-          }
-        },
-      })
-      const Message = slot("message", {
-        draw: (message) => {
-          const { x, y } = message.rect
-          const theme = message.frame.theme
-          if (message.props.error) {
-            text(message.frame, x, y, message.props.error, theme.destructive, message.rect)
-          } else if (message.props.description) {
-            text(message.frame, x, y, message.props.description, theme.muted, message.rect)
-          }
-        },
-      })
-      return { Root, Field, Message }
+    indexAt: ({ state, frame }, column, row, extend) => {
+      const value = state.value.get()
+      const width = frame.cells.ambiguousWidth
+      const rows = cachedLayout(state.layout, value, state.columns, width)
+      const at = Math.max(0, Math.min(rows.length - 1, state.offset + row))
+      return indexAtColumn(value, column, width, rows[at], extend)
+    },
+    draw: (field, value, style) => {
+      const { state, frame, rect } = field
+      const { x, y, columns } = rect
+      const width = frame.cells.ambiguousWidth
+      state.columns = Math.max(1, columns)
+      const rows = cachedLayout(state.layout, value, state.columns, width)
+      const at = textRowOf(rows, state.cursor)
+      const offset = scrollIntoView(state.offset, at, rect.rows, rows.length)
+      state.offset = offset
+      for (let row = 0; row < rect.rows && offset + row < rows.length; row++) {
+        const { start, end } = rows[offset + row]
+        drawTextRow(field, y + row, value.slice(start, end), style, start)
+      }
+      if (field.focused && at >= offset && at < offset + rect.rows) {
+        const column = Math.min(
+          Math.max(0, columns - 1),
+          widthOf(value.slice(rows[at].start, state.cursor), width),
+        )
+        frame.cursor = { x: x + column, y: y + at - offset }
+      }
     },
   })
 }

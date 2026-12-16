@@ -21,8 +21,9 @@ import {
 import type { Key } from "../terminal/keys.ts"
 import { widthOf } from "../text/text.ts"
 import {
-  hasSelection,
-  highlightSelection,
+  activeSelection,
+  drawTextRow,
+  liveSelection,
   moveCursor,
   prepareSelection,
   selectedText,
@@ -233,9 +234,9 @@ function createScrollArea() {
         total,
         offset: current,
         /** Whether there's text to copy, without reading it. */
-        hasSelection: () => hasSelection(state.selection),
+        hasSelection: () => activeSelection(state) !== null,
         /** The selected text, with a newline between lines. */
-        selectedText: () => selectedText(state.selection),
+        selectedText: () => selectedText(state),
         /** Scrolls so `offset` is the first row in view. */
         scrollTo: (offset: number) => scrollTo(offset, null),
         /** Scrolls to the end: the newest line of a log. */
@@ -248,10 +249,10 @@ function createScrollArea() {
         isAtEnd: () => current() >= most(),
         /** What a key does to the view, as `Viewport` does with it. True when it took the key. */
         scroll: (key: Key) => {
-          const selection = state.selection
+          const selection = liveSelection(state)
           const lines = context.props().lines
-          if (selection && selection.generation === context.generation() && lines) {
-            if (selectionKey(selection, key)) {
+          if (selection && lines) {
+            if (selectionKey(state, key)) {
               return true
             }
             if (extendByKey(state, lines, key, selection.frame.cells.ambiguousWidth)) {
@@ -305,7 +306,7 @@ function createScrollArea() {
           if (
             mouse?.action !== "press" ||
             mouse.button !== "left" ||
-            state.selection?.generation !== frame.generation ||
+            !liveSelection(state) ||
             mouse.x >= rect.x + rect.columns
           ) {
             return false
@@ -368,12 +369,12 @@ function createScrollArea() {
         draw: (viewport) => {
           const lines = viewport.props.lines ?? []
           const offset = viewport.api.offset()
-          const { x, y, rows } = viewport.rect
+          const { y, rows } = viewport.rect
           const state = viewport.state
           prepareSelection(viewport, lines)
           if (
             state.selection &&
-            !hasSelection(state.selection) &&
+            !activeSelection(state) &&
             (state.line < offset ||
               state.line >= offset + rows ||
               state.line >= lines.length ||
@@ -384,8 +385,7 @@ function createScrollArea() {
           for (let row = 0; row < rows && offset + row < lines.length; row++) {
             const line = offset + row
             const value = lines[line] ?? ""
-            text(viewport.frame, x, y + row, value, viewport.style, viewport.rect)
-            highlightSelection(state.selection, y + row, 0, value.length, line)
+            drawTextRow(viewport, y + row, value, viewport.style, 0, line)
           }
         },
       })
