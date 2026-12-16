@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url"
 import { jsonWriter, outputWriter } from "./text.ts"
 
 // The compiler release a new project gets pinned to, and the one this command was tested against.
-const SCRIPTC_VERSION = "0.5.2"
+const SCRIPTC_VERSION = "0.6.0"
 // scriptc's bin is a shell stub until its install script copies the compiler in, about 455 bytes.
 const STUB_BYTES = 4096
 

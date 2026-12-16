@@ -106,7 +106,7 @@ if (log) {
   writeFileSync(log, JSON.stringify(calls))
 }
 if (args[0] === "--version") {
-  console.log("0.5.2")
+  console.log("0.6.0")
   process.exit(0)
 }
 if (args[0] === "build" && process.env.FAKE_SCRIPTC_PLANT) {
@@ -669,8 +669,8 @@ test("doctor --json reports the compiler, toolchain, and project", { skip: !posi
     project: { typeModule: boolean; entry: string }
   }
   assert.equal(report.ok, true)
-  assert.equal(report.scriptc.installed, "0.5.2")
-  assert.equal(report.scriptc.expected, "0.5.2")
+  assert.equal(report.scriptc.installed, "0.6.0")
+  assert.equal(report.scriptc.expected, "0.6.0")
   assert.match(report.scriptc.path, /scriptc\.mjs$/)
   assert.match(report.toolchain.clang, /clang 18\.1\.0/)
   assert.match(report.toolchain.linker, /ld\.lld 18\.1\.0/)

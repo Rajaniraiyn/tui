@@ -71,7 +71,7 @@
     "node": ">=24"
   },
   "peerDependencies": {
-    "scriptc": ">=0.5.1 <0.6.0"
+    "scriptc": ">=0.5.1 <0.7.0"
   },
   "peerDependenciesMeta": {
     "scriptc": {
@@ -79,6 +79,6 @@
     }
   },
   "devDependencies": {
-    "@scriptc/types": "0.5.2"
+    "@scriptc/types": "0.6.0"
   }
 }
