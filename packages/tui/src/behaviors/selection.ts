@@ -269,8 +269,9 @@ function selectionExtendTo(
     if (own) {
       queuePending(state, snapshot)
     } else {
-      state.confirmed = null
-      state.pending = [snapshot]
+      const confirmed = selected.slice()
+      state.confirmed = confirmed
+      state.pending = matchesValues(confirmed, snapshot) ? [] : [snapshot]
     }
   }
   return changed

@@ -265,6 +265,17 @@ test("createSelection keeps pending proposals while the owner echoes the confirm
   assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
 })
 
+test("createSelection keeps pending proposals from the first async range extend", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d"])
+  owner.selected = ["a"]
+  owner.applies = false
+  selection.extendTo("c", null)
+  selection.extendTo("d", null)
+  owner.selected = ["a", "b", "c"]
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b"])
+})
+
 test("createSelection treats an owner's edit of the values it was handed as external", () => {
   const { owner, selection } = controlled(["a", "b", "c", "d"])
   selection.extendTo("b", null)
