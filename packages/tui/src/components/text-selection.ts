@@ -5,28 +5,25 @@ import { textBoundary } from "../behaviors/text-editing.ts"
 import type { Rect } from "../cells/cells.ts"
 import type { StyleInput } from "../cells/style.ts"
 import type { Part, RootProps } from "../primitive/primitive.ts"
-import { type Key, matchesShortcut } from "../terminal/keys.ts"
+import type { Key } from "../terminal/keys.ts"
 import { clusterAt, clusterEnd, clusterWidth, isBreakingSpaceCode } from "../text/text.ts"
 
 type TextSource = string | readonly string[]
 
-interface TextPoint {
-  line: number
-  cursor: number
+function createTextSelection(frame: Frame, source: TextSource) {
+  return {
+    frame,
+    source,
+    generation: frame.generation,
+    capture: null as Frame["captureKey"],
+    anchor: { line: 0, cursor: -1, text: "" },
+    cursorText: "",
+    highlight: {} as StyleInput,
+    style: 0,
+  }
 }
 
-interface TextSelection {
-  frame: Frame
-  rect: Rect
-  generation: number
-  capture: Frame["captureKey"]
-  source: TextSource
-  anchor: TextPoint
-  anchorText: string
-  cursorText: string
-  highlight: StyleInput
-  style: number
-}
+type TextSelection = ReturnType<typeof createTextSelection>
 
 function textCursor(initial = "") {
   return {
@@ -49,7 +46,7 @@ function clearSelection(selection: TextSelection) {
   }
   selection.capture = null
   selection.anchor.cursor = -1
-  selection.anchorText = ""
+  selection.anchor.text = ""
 }
 
 function moveCursor<State extends TextCursor>(
@@ -66,7 +63,7 @@ function moveCursor<State extends TextCursor>(
     } else if (selection.anchor.cursor < 0) {
       selection.anchor.cursor = state.cursor
       selection.anchor.line = state.line
-      selection.anchorText = lineAt(selection.source, state.line)
+      selection.anchor.text = lineAt(selection.source, state.line)
     }
     selection.cursorText = lineAt(selection.source, line)
   }
@@ -89,7 +86,7 @@ function activeSelection<State extends TextCursor>(state: State) {
   return line === state.line && cursor === state.cursor ? null : selection
 }
 
-function before<State extends TextCursor>(a: TextPoint, b: State) {
+function before<State extends TextCursor>(a: TextSelection["anchor"], b: State) {
   return a.line < b.line || (a.line === b.line && a.cursor < b.cursor)
 }
 
@@ -100,34 +97,33 @@ function selectedText<State extends TextCursor>(state: State) {
   }
   const { source, anchor } = selection
   const forward = before(anchor, state)
-  const firstLine = forward ? anchor.line : state.line
-  const lastLine = forward ? state.line : anchor.line
-  const first = forward ? anchor.cursor : state.cursor
-  const last = forward ? state.cursor : anchor.cursor
-  if (firstLine === lastLine) {
-    return lineAt(source, firstLine).slice(first, last)
+  const first = forward ? anchor : state
+  const last = forward ? state : anchor
+  if (first.line === last.line) {
+    return lineAt(source, first.line).slice(first.cursor, last.cursor)
   }
-  const lines = [lineAt(source, firstLine).slice(first)]
-  for (let line = firstLine + 1; line < lastLine; line++) {
+  const lines = [lineAt(source, first.line).slice(first.cursor)]
+  for (let line = first.line + 1; line < last.line; line++) {
     lines.push(lineAt(source, line))
   }
-  lines.push(lineAt(source, lastLine).slice(0, last))
+  lines.push(lineAt(source, last.line).slice(0, last.cursor))
   return lines.join("\n")
 }
 
 function selectionKey<State extends TextCursor>(state: State, key: Key) {
   const selection = liveSelection(state)
-  if (!selection) {
+  if (!selection || key.alt) {
     return false
   }
-  if (key.name === "escape" && !key.alt && !key.ctrl) {
+  if (key.name === "escape" && !key.ctrl) {
     const dragging = selection.capture && selection.capture === selection.frame.captureKey
     if (dragging || activeSelection(state)) {
       clearSelection(selection)
       return true
     }
   }
-  if (key.ctrl && activeSelection(state) && matchesShortcut(key, "ctrl+c")) {
+  const copy = key.name === "copy" || (key.name === "insert" && key.ctrl)
+  if (copy && !key.shift && activeSelection(state)) {
     if (!selection.frame.keysFirstAllowed) {
       selection.frame.copy(selectedText(state))
     }
@@ -166,18 +162,7 @@ function prepareSelection<
     state.cursor = textBoundary(current, state.cursor)
     state.goal = -1
   }
-  const selection = (state.selection ??= {
-    frame,
-    rect,
-    source,
-    generation: frame.generation,
-    capture: null,
-    anchor: { line: 0, cursor: -1 },
-    anchorText: "",
-    cursorText: current,
-    highlight: {},
-    style: 0,
-  })
+  const selection = (state.selection ??= createTextSelection(frame, source))
   const anchor = selection.anchor
   if (
     !part.focused ||
@@ -185,12 +170,14 @@ function prepareSelection<
     selection.generation < frame.generation - 1 ||
     (anchor.cursor >= 0 &&
       ((typeof source !== "string" && Math.max(state.line, anchor.line) >= source.length) ||
-        selection.anchorText !== lineAt(source, anchor.line)))
+        anchor.text !== lineAt(source, anchor.line)))
   ) {
     clearSelection(selection)
   }
   selection.generation = frame.generation
-  selection.rect = rect
+  if (selection.capture && selection.capture === frame.captureKey) {
+    frame.dragBounds = rect
+  }
   selection.source = source
   selection.cursorText = current
   if (activeSelection(state)) {
@@ -201,19 +188,25 @@ function prepareSelection<
   }
 }
 
-function startSelection(
-  selection: TextSelection | null,
-  drag: (x: number, y: number, rect: Rect) => void,
+function startSelection<State extends TextCursor, Api, Props>(
+  part: Part<State, Api, Props>,
+  key: Key,
+  place: (column: number, row: number, extend: boolean, rect: Rect) => void,
 ) {
-  if (!selection) {
-    return
+  const { frame, rect, state } = part
+  const press = key.mouse
+  if (press?.action !== "press" || press.button !== "left" || press.x >= rect.x + rect.columns) {
+    return false
   }
-  const frame = selection.frame
+  const selection = liveSelection(state)
+  place(press.x - rect.x, press.y - rect.y, key.shift && !!selection, rect)
+  if (!selection) {
+    return true
+  }
   let last: Key["mouse"]
   capturePointer(
     frame,
-    (key) => {
-      const mouse = key.mouse
+    ({ mouse }) => {
       if (!mouse || selection.generation !== frame.generation) {
         clearSelection(selection)
         return false
@@ -226,13 +219,20 @@ function startSelection(
       }
       if (mouse.action !== "move" && (!last || mouse.x !== last.x || mouse.y !== last.y)) {
         last = mouse
-        drag(mouse.x, mouse.y, selection.rect)
+        const view = frame.dragBounds ?? rect
+        place(mouse.x - view.x, mouse.y - view.y, true, view)
       }
       return true
     },
-    { onCancel: () => clearSelection(selection) },
+    {
+      onCancel: () => {
+        clearSelection(selection)
+        frame.redraw()
+      },
+    },
   )
   selection.capture = frame.captureKey
+  return true
 }
 
 function drawTextRow<State extends TextCursor, Api, Props>(
@@ -251,18 +251,16 @@ function drawTextRow<State extends TextCursor, Api, Props>(
   }
   const { anchor } = selection
   const forward = before(anchor, state)
-  const firstLine = forward ? anchor.line : state.line
-  const lastLine = forward ? state.line : anchor.line
-  const first = forward ? anchor.cursor : state.cursor
-  const last = forward ? state.cursor : anchor.cursor
-  if (line < firstLine || line > lastLine) {
+  const first = forward ? anchor : state
+  const last = forward ? state : anchor
+  if (line < first.line || line > last.line) {
     return
   }
   const end = start + row.length
-  const from = line === firstLine ? Math.max(start, first) : start
-  const to = line === lastLine ? Math.min(end, last) : end
+  const from = line === first.line ? Math.max(start, first.cursor) : start
+  const to = line === last.line ? Math.min(end, last.cursor) : end
   const value = lineAt(selection.source, line)
-  const newline = line < lastLine || (last > end && value.charCodeAt(end) === 10)
+  const newline = line < last.line || (last.cursor > end && value.charCodeAt(end) === 10)
   if (from > to || (from === to && !newline)) {
     return
   }
@@ -315,5 +313,4 @@ export {
   startSelection,
   textCursor,
   type TextCursor,
-  type TextSelection,
 }

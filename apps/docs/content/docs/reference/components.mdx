@@ -192,17 +192,15 @@ Parts: `Root`, `Content`, `Item`. `Content` takes the focus and draws the visibl
 
 ## Text selection
 
-Set `selectable: true` on an `Input`, `Textarea`, `FormField`, or `ScrollArea` with `lines`. Each has its own selection. The default is `false`.
+Set `selectable: true` on an `Input`, `Textarea`, `FormField`, or `ScrollArea` with `lines`. Selection is off by default. Add `readOnly: true` to a field to allow copying without editing.
 
-Hold Shift and press the arrows, Home, or End to extend the selection. With `mouse: true` on the app, you can also drag. Escape clears the selection instead of canceling a form or closing a dialog. A dialog's own `keys` handler still runs first.
+Hold Shift with the arrows, Home, or End, or drag with `mouse: true`. Ctrl+Insert or Cmd+C (if the terminal passes it on) copies the original text without soft wraps. The terminal must allow clipboard writes. An agent can't copy a selection. Ctrl+C still reaches the app, even with text selected.
 
-Ctrl+C copies the selected text through `frame.copy`, which needs a terminal that allows clipboard writes. Without a selection, Ctrl+C still reaches the app. When an agent sends Ctrl+C to a selection, the component takes the key but leaves the clipboard alone.
+For native drag and copy, leave `mouse` off. The terminal owns that selection, so its usual copy shortcut works, including Cmd+C on Mac. The component can't read or replace it.
 
-In an editable field, typing or pasting replaces the selection. Backspace and Delete remove it. Ctrl+A still moves to the start of the line. Set both `readOnly` and `selectable` to let someone focus a field and copy text without editing it.
+Typing or pasting replaces selected text. Backspace and Delete remove it. Ctrl+A still moves to the start of the line. Escape clears the selection before a form cancels or a dialog closes, unless the dialog's `keys` handler takes it first. Moving focus away or turning selection off also clears it.
 
-After drawing `Field` or `Viewport`, call `root.api.hasSelection()` to check whether there's text to copy. `root.api.selectedText()` returns that text or `""`. It keeps line breaks from the text, not those added by wrapping. Moving focus away or turning selection off clears the selection.
-
-Set `theme.selection` to change the highlight. When a selected space or line break falls just past a full row, the highlight marks the last character on that row.
+After drawing `Field` or `Viewport`, call `root.api.hasSelection()` to check for a selection or `root.api.selectedText()` to read it (`""` if empty). `theme.selection` sets the highlight. A selected space or line break just past a full row highlights the last character instead.
 
 ## Input
 
@@ -298,22 +296,22 @@ Parts: `Root`, `Content`. While it is open, Tab moves only between its own parts
 
 Content taller than its view.
 
-| Prop                              | Description                                                                                 |
-| --------------------------------- | ------------------------------------------------------------------------------------------- |
-| `lines`                           | Lines drawn by `Viewport` when it is given no body.                                         |
-| `selectable`                      | Enables [text selection](#text-selection) in `lines`, not in a custom body. Off by default. |
-| `total`                           | How many rows the content has when a body draws it. The lines' count by default.            |
-| `scrollbar`                       | Whether a bar on the right shows where the view is. It does unless `false`.                 |
-| `offset`, `defaultOffset`         | The first row in view.                                                                      |
-| `onOffsetChange(offset, details)` | Reasons: `keyboard`, `wheel`, `imperative`, or `follow`.                                    |
-| `anchor`                          | `"top"` keeps the first row; `"end"` keeps the distance from the last row.                  |
-| `stickToEnd`                      | Keeps the end in view as more arrives, while it is scrolled to the end.                     |
-| `wheelRows`                       | Rows a wheel report scrolls it. The app's `wheelRows`, or 3, unless set.                    |
-| `wheelAsArrows`                   | Turns the wheel into the arrow keys for this view, one row a report.                        |
+| Prop                              | Description                                                                      |
+| --------------------------------- | -------------------------------------------------------------------------------- |
+| `lines`                           | Lines drawn by `Viewport` when it is given no body.                              |
+| `selectable`                      | Enables [text selection](#text-selection) in `lines`, not in a custom body.      |
+| `total`                           | How many rows the content has when a body draws it. The lines' count by default. |
+| `scrollbar`                       | Whether a bar on the right shows where the view is. It does unless `false`.      |
+| `offset`, `defaultOffset`         | The first row in view.                                                           |
+| `onOffsetChange(offset, details)` | Reasons: `keyboard`, `wheel`, `imperative`, or `follow`.                         |
+| `anchor`                          | `"top"` keeps the first row; `"end"` keeps the distance from the last row.       |
+| `stickToEnd`                      | Keeps the end in view as more arrives, while it is scrolled to the end.          |
+| `wheelRows`                       | Rows a wheel report scrolls it. The app's `wheelRows`, or 3, unless set.         |
+| `wheelAsArrows`                   | Turns the wheel into the arrow keys for this view, one row a report.             |
 
 Parts: `Root`, `Viewport`. `Viewport` takes the focus and the arrows scroll by a row, the page keys and Space by a page, Home and End to either end. With `focusable: false` it takes no focus or keys and the wheel still scrolls it. The wheel scrolls it by `wheelRows` rows, and the wheel bubbles to the scrollable part around it at an end. A bar on the right shows where the view is. `root.api.scrollToEnd()`, `root.api.scrollToStart()`, `root.api.isAtEnd()`, and `root.api.isAtStart()` read and move it.
 
-With `selectable: true`, Shift+arrows extend the selection across lines. Appending lines keeps the selection. Changing or removing either line where it starts or ends clears it. Ctrl+C copies the current text between those two points.
+Appending lines keeps a selection. Changing or removing either endpoint line clears it. Copying includes the current text between the endpoints.
 
 ## FocusDetails
 

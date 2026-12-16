@@ -10,7 +10,6 @@ import {
   wheelSteps,
 } from "../behaviors/scroll.ts"
 import { editText, indexAtColumn } from "../behaviors/text-editing.ts"
-import type { Rect } from "../cells/cells.ts"
 import {
   type ChangeDetails,
   controllable,
@@ -300,33 +299,22 @@ function createScrollArea() {
       const Viewport = slot("viewport", {
         focusable: true,
         keys: (key, viewport) => viewport.api.scroll(key),
-        mouse: (key, viewport) => {
-          const { state, frame, rect } = viewport
-          const mouse = key.mouse
-          if (
-            mouse?.action !== "press" ||
-            mouse.button !== "left" ||
-            !liveSelection(state) ||
-            mouse.x >= rect.x + rect.columns
-          ) {
-            return false
-          }
-          const place = (x: number, y: number, view: Rect, extend: boolean) => {
+        mouse: (key, viewport) =>
+          !!liveSelection(viewport.state) &&
+          startSelection(viewport, key, (x, y, extend, rect) => {
             const lines = viewport.core.props.lines
             if (!lines?.length) {
               return
             }
-            const row = Math.max(0, Math.min(view.rows - 1, y - view.y))
+            const row = Math.max(0, Math.min(rect.rows - 1, y))
+            if (y !== row) {
+              viewport.api.scrollTo(viewport.api.offset() + y - row)
+            }
             const line = Math.min(lines.length - 1, viewport.api.offset() + row)
-            const value = lines[line] ?? ""
-            const column = Math.max(0, Math.min(view.columns, x - view.x))
-            const at = indexAtColumn(value, column, frame.cells.ambiguousWidth)
-            moveCursor(state, at, extend, line)
-          }
-          place(mouse.x, mouse.y, rect, key.shift)
-          startSelection(state.selection, (x, y, view) => place(x, y, view, true))
-          return true
-        },
+            const column = Math.max(0, Math.min(rect.columns, x))
+            const at = indexAtColumn(lines[line] ?? "", column, viewport.frame.cells.ambiguousWidth)
+            moveCursor(viewport.state, at, extend, line)
+          }),
         wheel: (key, viewport) => {
           const arrow = viewport.props.wheelAsArrows ? wheelKey(key) : null
           if (arrow) {
@@ -375,10 +363,7 @@ function createScrollArea() {
           if (
             state.selection &&
             !activeSelection(state) &&
-            (state.line < offset ||
-              state.line >= offset + rows ||
-              state.line >= lines.length ||
-              state.cursor > (lines[state.line]?.length ?? 0))
+            (state.line < offset || state.line >= Math.min(offset + rows, lines.length))
           ) {
             moveCursor(state, 0, false, Math.min(offset, lines.length - 1))
           }

@@ -15,10 +15,6 @@ import { drawTextRow } from "./text-selection.ts"
 
 /** @experimental */
 interface TextareaProps extends InputProps {
-  /** The text, controlled. Lines are separated by `\n`. */
-  value?: string
-  /** Drawn dimmed while the textarea is empty. */
-  placeholder?: string
   /**
    * Enter, typed on its own; `key` is null when an agent or the program submits. Without it,
    * Enter starts a new line.
@@ -81,18 +77,8 @@ function createTextarea() {
         ...fieldApi(
           context,
           state,
-          (current, key) =>
-            editing.edit(
-              { ...current, goal: state.goal },
-              state.columns,
-              key,
-              state.layout.ambiguousWidth,
-            ),
-          (key) =>
-            key.name === "enter" &&
-            !key.alt &&
-            !key.shift &&
-            key.ctrl === (context.props().submitShortcut === "mod+enter"),
+          (current, key) => editing.edit(current, state.columns, key, state.layout.ambiguousWidth),
+          () => context.props().submitShortcut === "mod+enter",
         ),
         /** How many rows the text takes `columns` wide. */
         rows: (columns: number) => cachedLayout(state.layout, state.value.get(), columns).length,
@@ -102,8 +88,8 @@ function createTextarea() {
       const value = state.value.get()
       const width = frame.cells.ambiguousWidth
       const rows = cachedLayout(state.layout, value, state.columns, width)
-      const at = Math.max(0, Math.min(rows.length - 1, state.offset + row))
-      return indexAtColumn(value, column, width, rows[at], extend)
+      const target = rows[Math.max(0, Math.min(rows.length - 1, state.offset + row))]
+      return indexAtColumn(value, column, width, target.start, target.end, extend)
     },
     draw: (field, value, style) => {
       const { state, frame, rect } = field

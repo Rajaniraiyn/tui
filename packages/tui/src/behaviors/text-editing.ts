@@ -28,13 +28,8 @@ function after(text: string, index: number) {
 }
 
 function textBoundary(text: string, index: number) {
-  if (index <= 0) {
-    return 0
-  }
-  if (index >= text.length) {
-    return text.length
-  }
-  if (text.charCodeAt(index) < 0x80) {
+  index = Math.max(0, Math.min(text.length, index))
+  if (index === text.length || text.charCodeAt(index) < 0x80) {
     return index
   }
   let at = text.lastIndexOf("\n", index - 1) + 1
@@ -48,30 +43,26 @@ function textBoundary(text: string, index: number) {
   return at
 }
 
-function before(text: string, index: number) {
-  return textBoundary(text, index - 1)
-}
-
 function isWordChar(char: string) {
   return char !== "" && !/\s/.test(char) && !/[.,;:!?'"()[\]{}<>/\\|`~@#$%^&*+=-]/.test(char)
 }
 
-function wordAfter(text: string, index: number) {
+function wordAfter(text: string, index: number, end: number) {
   let at = index
-  while (at < text.length && !isWordChar(text[at] ?? "")) {
+  while (at < end && !isWordChar(text[at] ?? "")) {
     at = after(text, at)
   }
-  while (at < text.length && isWordChar(text[at] ?? "")) {
+  while (at < end && isWordChar(text[at] ?? "")) {
     at = after(text, at)
   }
   return at
 }
 
 // One walk of the clusters up to the cursor: the word before it, in time linear in the line.
-function wordBefore(text: string, index: number) {
-  let at = 0
-  let start = 0
-  let ended = 0
+function wordBefore(text: string, index: number, line: number) {
+  let at = line
+  let start = line
+  let ended = line
   let word = false
   while (at < index && at < text.length) {
     const next = isWordChar(text[at] ?? "")
@@ -92,7 +83,7 @@ function editLine(state: TextEditingState, key: Key, multiline: boolean) {
   const anchor = Math.max(0, Math.min(value.length, state.anchor ?? cursor))
   const selected = anchor !== cursor
   const move = (to: number) => ({ value, cursor: to, reason: "cursor" as TextEditReason })
-  function replace(other: number, text: string) {
+  function replace(text: string, other = anchor) {
     const start = Math.min(cursor, other)
     return {
       value: value.slice(0, start) + text + value.slice(Math.max(cursor, other)),
@@ -100,79 +91,63 @@ function editLine(state: TextEditingState, key: Key, multiline: boolean) {
       reason: "input-change" as TextEditReason,
     }
   }
-  if (key.name === "paste") {
-    const text = multiline
-      ? key.text.replace(/\r\n|\r/g, "\n").replace(/\t/g, "  ")
-      : key.text.replace(/\r\n|\r|\n|\t/g, " ")
-    return selected && text === "" ? null : replace(anchor, text)
+  function remove(to: number) {
+    return selected || to !== cursor ? replace("", selected ? anchor : to) : null
+  }
+
+  const { name, text, ctrl, alt, shift } = key
+  const word = ctrl || alt
+  if (name === "paste") {
+    const paste = multiline
+      ? text.replace(/\r\n|\r/g, "\n").replace(/\t/g, "  ")
+      : text.replace(/\r\n|\r|\n|\t/g, " ")
+    return selected && !paste ? null : replace(paste)
   }
   if (
     multiline &&
-    (key.name === "enter" || key.name === "newline" || (key.ctrl && matchesShortcut(key, "ctrl+j")))
+    (name === "enter" || name === "newline" || (ctrl && matchesShortcut(key, "ctrl+j")))
   ) {
-    return replace(anchor, "\n")
+    return replace("\n")
   }
-  if (key.name === "char" && !key.ctrl && !key.alt) {
-    return replace(anchor, key.text)
+  if (name === "char" && !word) {
+    return replace(text)
   }
-  if (selected && !key.shift && !key.ctrl && !key.alt) {
-    if (key.name === "left") {
-      return move(Math.min(cursor, anchor))
-    }
-    if (key.name === "right") {
-      return move(Math.max(cursor, anchor))
-    }
+  if (selected && !shift && !word && (name === "left" || name === "right")) {
+    return move(name === "left" ? Math.min(cursor, anchor) : Math.max(cursor, anchor))
   }
 
-  const ctrlLetter = key.name === "char" && key.ctrl && !key.alt ? key.text : ""
-  const altLetter = key.name === "char" && key.alt && !key.ctrl ? key.text : ""
+  const control = name === "char" && ctrl && !alt ? text : ""
+  const option = name === "char" && alt && !ctrl ? text : ""
   const start = multiline && cursor > 0 ? value.lastIndexOf("\n", cursor - 1) + 1 : 0
   const newline = multiline ? value.indexOf("\n", cursor) : -1
   const end = newline < 0 ? value.length : newline
-  const line = multiline ? value.slice(start, end) : value
-  const at = cursor - start
-  if (key.name === "home" || ctrlLetter === "a") {
+  if (name === "home" || control === "a") {
     return move(start)
   }
-  if (key.name === "end" || ctrlLetter === "e") {
+  if (name === "end" || control === "e") {
     return move(end)
   }
-  if (altLetter === "b") {
-    return move(start + wordBefore(line, at))
+  if (name === "delete" || control === "d") {
+    return remove(after(value, cursor))
   }
-  if (altLetter === "f") {
-    return move(start + wordAfter(line, at))
+  if (control === "u" || control === "k") {
+    return remove(control === "u" ? start : end)
   }
-  const word = key.alt || key.ctrl
-  if (key.name === "right") {
-    if (cursor === end && cursor < value.length) {
-      return move(cursor + 1)
-    }
-    return move(start + (word ? wordAfter(line, at) : after(line, at)))
+  if (name === "left" || name === "backspace" || control === "w" || option === "b") {
+    const to =
+      word && (cursor > start || option === "b")
+        ? wordBefore(value, cursor, start)
+        : textBoundary(value, cursor - 1)
+    return name === "left" || option === "b" ? move(to) : remove(to)
   }
-  let target = cursor
-  if (key.name === "left" || key.name === "backspace" || ctrlLetter === "w") {
-    if (cursor === start && cursor > 0) {
-      target = cursor - 1
-    } else {
-      target = start + (word ? wordBefore(line, at) : before(line, at))
-    }
-    if (key.name === "left") {
-      return move(target)
-    }
-  } else if (key.name === "delete" || ctrlLetter === "d") {
-    target = after(value, cursor)
-  } else if (altLetter === "d") {
-    target = start + wordAfter(line, at)
-  } else if (ctrlLetter === "u") {
-    target = start
-  } else if (ctrlLetter === "k") {
-    target = end
-  } else {
-    return null
+  if (name === "right" || option === "f" || option === "d") {
+    const to =
+      word && (cursor < end || name !== "right")
+        ? wordAfter(value, cursor, end)
+        : after(value, cursor)
+    return option === "d" ? remove(to) : move(to)
   }
-  const other = selected ? anchor : target
-  return other === cursor ? null : replace(other, "")
+  return null
 }
 
 function editText(state: TextEditingState, key: Key) {
@@ -286,18 +261,17 @@ function textRowOf(rows: readonly TextRow[], cursor: number) {
 
 /** The index in `row` nearest to `column`, without passing it. @experimental */
 function textIndexAt(value: string, row: TextRow, column: number, ambiguousWidth = 1) {
-  return indexAtColumn(value, column, ambiguousWidth, row)
+  return indexAtColumn(value, column, ambiguousWidth, row.start, row.end)
 }
 
 function indexAtColumn(
   value: string,
   column: number,
   ambiguousWidth: number,
-  row?: TextRow,
+  at = 0,
+  end = value.length,
   extend = false,
 ) {
-  const end = row?.end ?? value.length
-  let at = row?.start ?? 0
   let used = 0
   // A wrapped row's end is the next row's start, so stop before it. A row that ends at a
   // newline or at the end of the text keeps its end.

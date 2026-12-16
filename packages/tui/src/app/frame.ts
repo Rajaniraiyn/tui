@@ -228,6 +228,8 @@ interface Frame {
    * sets it, and it clears on release.
    */
   captureKey: ((key: Key) => 0 | 1 | 2 | 3) | null
+  /** @internal Inside these bounds, only the last drag in a read moves the selection. */
+  dragBounds: Rect | null
   /**
    * @internal The component whose mouse handler is running, so a capture remembers which one
    * took the press.
@@ -339,6 +341,7 @@ function createFrame(
     copy: () => {},
     animate: () => {},
     captureKey: null,
+    dragBounds: null,
     pointerRoot: "",
     animating: false,
     pointer: { x: -1, y: -1 },

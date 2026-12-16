@@ -346,7 +346,10 @@ test("the kitty keyboard protocol's keys: Shift+Enter, Escape, Ctrl and Alt, and
   assert.ok(matchesShortcut(altB, "alt+b"))
   assert.ok(ctrlShiftA.ctrl && ctrlShiftA.shift && ctrlShiftA.text === "a")
   // Cmd+C, and Caps Lock held with Ctrl+C.
-  assert.deepEqual(reader.read("\x1b[99;9u"), [])
+  const [copy] = reader.read("\x1b[99;9u")
+  assert.ok(matchesShortcut(copy, "cmd+c"))
+  assert.equal(copy.text, "")
+  assert.ok(!matchesShortcut(copy, "ctrl+c"))
   assert.ok(matchesShortcut(reader.read("\x1b[99;69u")[0], "ctrl+c"))
 })
 
@@ -375,7 +378,8 @@ test("with every key's events: modifiers, the keypad, the focus, and what's neve
     .map((item) => `${item.name}${item.text}`)
   assert.deepEqual(seen, ["shift", "ctrl", "char2", "enter", "up", "focus", "blur"])
   // The flags the terminal reports, F13, Cmd+C, Cmd alone, and control codes as text.
-  assert.deepEqual(reader.read("\x1b[?27u\x1b[57376u\x1b[99;9u\x1b[57444;9u"), [])
+  assert.deepEqual(keyNames(reader.read("\x1b[?27u\x1b[57376u\x1b[99;9u\x1b[57444;9u")), ["copy"])
+  assert.deepEqual(reader.read("\x1b[99;10u\x1b[118;9u\x1b[99;17u"), [])
   const [typed] = reader.read("\x1b[97;1;7:57400u")
   assert.equal(typed.text, "a")
 })

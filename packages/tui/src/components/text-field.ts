@@ -3,9 +3,8 @@ import { instanceStyle } from "../app/theme.ts"
 import {
   textBoundary,
   type TextEditReason,
-  type TextEditingState,
+  type MultilineEditingState,
 } from "../behaviors/text-editing.ts"
-import type { Rect } from "../cells/cells.ts"
 import type { StyleInput } from "../cells/style.ts"
 import {
   controllable,
@@ -58,19 +57,23 @@ function fieldApi<
 >(
   context: PrimitiveContext<Props>,
   state: State,
-  apply: (state: TextEditingState, key: Key) => Edit | null,
-  submits: (key: Key) => boolean,
+  apply: (state: MultilineEditingState, key: Key) => Edit | null,
+  modEnter?: () => boolean,
 ) {
-  function locked() {
-    const props = context.props()
-    return props.disabled === true || props.readOnly === true
-  }
-
   function afterChange(value: string, cursor: number) {
     if (state.selection) {
       state.selection.source = value
     }
     moveCursor(state, textBoundary(value, cursor), false)
+  }
+
+  function set(value: string, reason: string) {
+    const props = context.props()
+    if (props.disabled || props.readOnly || !state.value.set(value, reason, null)) {
+      return false
+    }
+    afterChange(value, value.length)
+    return true
   }
 
   function edit(key: Key) {
@@ -83,13 +86,14 @@ function fieldApi<
       return true
     }
     const value = state.value.get()
-    if (props.onSubmit && !props.readOnly && key.alone && submits(key)) {
+    const enter = key.name === "enter" && key.alone && !key.alt && !key.shift
+    if (enter && props.onSubmit && !props.readOnly && key.ctrl === (modEnter?.() === true)) {
       props.onSubmit(value, key)
       return true
     }
     const cursor = Math.max(0, Math.min(value.length, state.cursor))
-    const anchor = props.selectable ? (activeSelection(state)?.anchor.cursor ?? cursor) : cursor
-    const next = apply({ value, cursor, anchor: props.selectable ? anchor : undefined }, key)
+    const anchor = props.selectable ? (activeSelection(state)?.anchor.cursor ?? cursor) : undefined
+    const next = apply({ value, cursor, anchor, goal: state.goal }, key)
     if (!next) {
       return false
     }
@@ -102,7 +106,7 @@ function fieldApi<
       return false
     }
     const max = props.maxLength
-    const kept = value.length - Math.abs(cursor - anchor)
+    const kept = value.length - Math.abs(cursor - (anchor ?? cursor))
     const added = next.value.length - kept
     if (max !== undefined && next.value.length > max && added > 0) {
       const start = next.cursor - added
@@ -123,25 +127,10 @@ function fieldApi<
   return {
     /** Replaces the text and puts the cursor at its end. */
     setValue: (value: string) => {
-      if (locked()) {
-        return
-      }
-      const next = limitedText(value, context.props().maxLength)
-      if (state.value.set(next, "imperative", null)) {
-        afterChange(next, next.length)
-      }
+      set(limitedText(value, context.props().maxLength), "imperative")
     },
     /** Empties the text. False when it was already empty or the change was canceled. */
-    clear: () => {
-      if (locked() || state.value.get() === "") {
-        return false
-      }
-      if (state.value.set("", "clear-press", null)) {
-        afterChange("", 0)
-        return true
-      }
-      return false
-    },
+    clear: () => state.value.get() !== "" && set("", "clear-press"),
     /** Calls `onSubmit` with the text, as Enter does. False when there's no `onSubmit`. */
     submit: () => {
       const submit = context.props().onSubmit
@@ -192,24 +181,11 @@ function defineTextField<
         fill: true,
         focusable: (field) => takesFieldKeys(field.props),
         keys: (key, field) => field.api.edit(key) || (field.props.onKey?.(key) ?? false),
-        mouse: (key, field) => {
-          const mouse = key.mouse
-          if (
-            mouse?.action !== "press" ||
-            mouse.button !== "left" ||
-            !takesFieldKeys(field.props)
-          ) {
-            return false
-          }
-          const { state } = field
-          const place = (x: number, y: number, rect: Rect, extend: boolean) => {
-            const at = definition.indexAt(field, x - rect.x, y - rect.y, extend)
-            moveCursor(state, at, extend)
-          }
-          place(mouse.x, mouse.y, field.rect, key.shift && state.selection !== null)
-          startSelection(state.selection, (x, y, rect) => place(x, y, rect, true))
-          return true
-        },
+        mouse: (key, field) =>
+          takesFieldKeys(field.props) &&
+          startSelection(field, key, (column, row, extend) => {
+            moveCursor(field.state, definition.indexAt(field, column, row, extend), extend)
+          }),
         draw: (field) => {
           const { frame, state, rect, props, theme } = field
           const value = state.value.get()

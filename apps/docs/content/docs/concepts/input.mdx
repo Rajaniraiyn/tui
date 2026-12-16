@@ -139,17 +139,17 @@ An open `Dialog` takes the focus and keeps the keys inside it until it closes. O
 
 An app chooses one of three mouse modes with `mouse`:
 
-| `mouse`              | The app gets                    | The terminal selects on drag | Where the wheel goes            |
-| -------------------- | ------------------------------- | ---------------------------- | ------------------------------- |
-| `true`               | clicks, moves, drags, the wheel | No, use the modifier below   | the part under the pointer      |
-| `{ motion: false }`  | clicks and the wheel            | No, use the modifier below   | the part under the pointer      |
-| `false`, the default | nothing                         | Yes                          | arrow keys for the focused part |
+| `mouse`              | The app gets                    | Terminal selection on drag | Where the wheel goes            |
+| -------------------- | ------------------------------- | -------------------------- | ------------------------------- |
+| `true`               | clicks, moves, drags, the wheel | No, use the modifier below | the part under the pointer      |
+| `{ motion: false }`  | clicks and the wheel            | No, use the modifier below | the part under the pointer      |
+| `false`, the default | nothing                         | Yes                        | arrow keys for the focused part |
 
 With `true`, a click focuses the part under it: it picks a `Listbox` item, checks a `CheckboxGroup` item, opens a tab, picks a `Table` row, and puts an `Input` or `Textarea` cursor where it lands. `frame.pointer` follows the pointer, and moves and drags arrive for hover and drag handling.
 
-Set `selectable: true` on an `Input`, `Textarea`, `FormField`, or `ScrollArea` with `lines` to let the component [select and copy its text](/docs/reference/components#text-selection). A plain drag selects within that component with `mouse: true`. Shift with the arrow keys works in all three mouse modes.
+With `mouse: true`, a plain drag also [selects text](/docs/reference/components#text-selection) in components with `selectable: true`. Shift+arrows work in all three mouse modes.
 
-`{ motion: false }` asks for clicks and the wheel only, so pointer moves and drags don't arrive. It still captures the mouse, so the terminal's own selection needs its override key.
+`{ motion: false }` asks for clicks and the wheel only, so pointer moves and drags don't arrive.
 
 `false` takes nothing. The terminal keeps its native selection on a plain drag, and alternate scroll turns the wheel into arrow keys, so the focused part scrolls or moves its highlight. The terminal reports no pointer position in this mode, so the part with the focus responds, not the part under the pointer. On a `Listbox`, `Table`, or `Tree` the wheel therefore moves the highlight, row by row, as the arrow keys do; a `ScrollArea` scrolls. Use `true` or `{ motion: false }` when the wheel should move the part under the pointer and leave the selection alone.
 

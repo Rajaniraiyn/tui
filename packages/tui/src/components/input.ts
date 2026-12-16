@@ -1,6 +1,6 @@
 import { scrollIntoView } from "../behaviors/scroll.ts"
 import { editText, indexAtColumn } from "../behaviors/text-editing.ts"
-import type { ChangeDetails, PrimitiveContext, RootProps } from "../primitive/primitive.ts"
+import type { ChangeDetails, RootProps } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
 import { clusterAt, clusterEnd, clusterWidth, widthOf } from "../text/text.ts"
 import { defineTextField, fieldApi, fieldState } from "./text-field.ts"
@@ -21,7 +21,7 @@ interface InputProps extends RootProps {
   disabled?: boolean
   /** Prevents edits. Tab skips it unless `selectable` is true. */
   readOnly?: boolean
-  /** Lets the user select with Shift or a drag and copy with Ctrl+C. Off by default. */
+  /** Lets the user select and copy text in this field. Off by default. */
   selectable?: boolean
   /** Why it's invalid, drawn by `Message`. The text is drawn in the theme's `destructive` style. */
   error?: string
@@ -38,14 +38,8 @@ interface InputProps extends RootProps {
 function createInput() {
   return defineTextField({
     name: "input",
-    state: (context: PrimitiveContext<InputProps>) => fieldState(context),
-    api: (context, state) =>
-      fieldApi(
-        context,
-        state,
-        editText,
-        (key) => key.name === "enter" && !key.ctrl && !key.alt && !key.shift,
-      ),
+    state: fieldState<InputProps>,
+    api: (context, state) => fieldApi(context, state, editText),
     indexAt: ({ state, frame }, column) =>
       indexAtColumn(state.value.get(), state.offset + column, frame.cells.ambiguousWidth),
     draw: (field, value, style) => {
@@ -65,20 +59,10 @@ function createInput() {
         shown += clusterWidth(packed)
         at = clusterEnd(packed)
       }
-      const from = at
       const offset = Math.min(column, shown)
-      const end = offset + columns
-      while (at < value.length) {
-        const packed = clusterAt(value, at, ambiguous)
-        const width = clusterWidth(packed)
-        if (shown + width > end) {
-          break
-        }
-        shown += width
-        at = clusterEnd(packed)
-      }
+      const end = indexAtColumn(value, offset + columns - shown, ambiguous, at)
       state.offset = offset
-      drawTextRow(field, y, value.slice(from, at), style, from)
+      drawTextRow(field, y, value.slice(at, end), style, at)
       if (field.focused) {
         frame.cursor = { x: x + column - offset, y }
       }
