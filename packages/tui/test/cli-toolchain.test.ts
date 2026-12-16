@@ -455,6 +455,71 @@ test("a failed download says what could not be fetched", async () => {
   )
 })
 
+test("a dependency that fails while another is pending leaves no staging directory", async () => {
+  const project = join(root, "partial-failure")
+  const scriptc = join(project, "node_modules", "scriptc")
+  mkdirSync(scriptc, { recursive: true })
+  writeFileSync(join(project, "package.json"), '{"name": "app"}\n')
+  writeFileSync(
+    join(scriptc, "package.json"),
+    `{"name": "scriptc", "version": "${SCRIPTC_VERSION}", "bin": {"scriptc": "launcher.mjs"}}\n`,
+  )
+  writeFileSync(join(scriptc, "launcher.mjs"), "// launcher\n")
+
+  const cache = join(root, "partial-cache")
+  const env = { PATH: "", XDG_CACHE_HOME: cache }
+  const name = "scriptc"
+  const version = SCRIPTC_VERSION
+  const platform = tarball([
+    { name: "package/package.json", body: `{"name": "${name}", "version": "${version}"}\n` },
+  ])
+  const slowName = "@scriptc/llvm-slow"
+  const slow = tarball([
+    { name: "package/package.json", body: `{"name": "${slowName}", "version": "${version}"}\n` },
+  ])
+  // The broken dependency fails at once, while the slow one still waits on its tarball.
+  const registry: Registry = {
+    metadata: async (asked) => {
+      if (asked === name) {
+        return metadata(name, version, platform, {
+          "@scriptc/llvm-broken": version,
+          [slowName]: version,
+        })
+      }
+      if (asked === slowName) {
+        return metadata(slowName, version, slow)
+      }
+      return metadata(asked, version, Buffer.alloc(0))
+    },
+    tarball: async (asked) => {
+      if (asked === name) {
+        return platform
+      }
+      if (asked === slowName) {
+        await new Promise((resolve) => {
+          setTimeout(resolve, 25)
+        })
+        return slow
+      }
+      throw new Error(`the npm registry answered 404 Not Found for ${asked}@${version}`)
+    },
+  }
+
+  await assert.rejects(
+    provisionToolchain({ scriptcDirectory: scriptc, packageName: name, version, env, registry }),
+    /404 Not Found for @scriptc\/llvm-broken/,
+  )
+  // Time for a download still running at the failure to write what it held.
+  await new Promise((resolve) => {
+    setTimeout(resolve, 100)
+  })
+  assert.deepEqual(
+    readdirSync(join(cache, "tui")).filter((entry) => entry.includes(".tmp-")),
+    [],
+    "a download still running when another fails leaves nothing in the cache",
+  )
+})
+
 test("the mac host has its own native package", { skip: host === null }, () => {
   assert.equal(nativePackageName("darwin", process.arch, null), `@scriptc/cli-${host}`)
 })

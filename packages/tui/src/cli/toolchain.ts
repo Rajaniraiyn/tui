@@ -337,11 +337,21 @@ async function downloadPackage(
       `the tarball for ${label} holds ${String(unpacked.name)}@${String(unpacked.version)}`,
     )
   }
+  // Each download finishes before a failure is reported: one still writing when another fails
+  // would recreate the staging directory its caller has already removed.
+  const failures: unknown[] = []
   await Promise.all(
     dependencies.map(async (dependency) => {
-      await downloadPackage(registry, dependency, staging, depth + 1)
+      try {
+        await downloadPackage(registry, dependency, staging, depth + 1)
+      } catch (error) {
+        failures.push(error)
+      }
     }),
   )
+  if (failures.length > 0) {
+    throw failures[0]
+  }
 }
 
 /**
