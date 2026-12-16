@@ -1,0 +1,460 @@
+import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { after, test } from "node:test"
+import { gzipSync } from "node:zlib"
+import { addCommand, packageManager, rebuildCommand } from "../src/cli/package-manager.ts"
+import {
+  CommandError,
+  findScriptc,
+  resolveToolchain,
+  runScriptc,
+  SCRIPTC_VERSION,
+} from "../src/cli/scriptc.ts"
+import {
+  cacheRoot,
+  entryPath,
+  extractTarball,
+  integrityOf,
+  metadataUrl,
+  nativePackageName,
+  provisionToolchain,
+  tarballUrl,
+  verifyIntegrity,
+  type Registry,
+} from "../src/cli/toolchain.ts"
+
+const root = mkdtempSync(join(tmpdir(), "tui-toolchain-"))
+after(() => rmSync(root, { recursive: true, force: true }))
+
+/** One tar header block, with the checksum tar readers expect. */
+function tarHeader(
+  name: string,
+  size: number,
+  options: { mode?: number; type?: string; linkname?: string; prefix?: string } = {},
+) {
+  const header = Buffer.alloc(512)
+  header.write(name, 0, 100, "utf8")
+  header.write(`${(options.mode ?? 0o644).toString(8).padStart(7, "0")}\u0000`, 100, 8)
+  header.write("0000000\u0000", 108, 8)
+  header.write("0000000\u0000", 116, 8)
+  header.write(`${size.toString(8).padStart(11, "0")}\u0000`, 124, 12)
+  header.write("00000000000\u0000", 136, 12)
+  header.write("        ", 148, 8)
+  header.write(options.type ?? "0", 156, 1)
+  if (options.linkname) {
+    header.write(options.linkname, 157, 100, "utf8")
+  }
+  header.write("ustar\u0000\u000000", 257, 8)
+  if (options.prefix) {
+    header.write(options.prefix, 345, 155, "utf8")
+  }
+  let sum = 0
+  for (const byte of header) {
+    sum += byte
+  }
+  header.write(`${sum.toString(8).padStart(6, "0")}\u0000 `, 148, 8)
+  return header
+}
+
+/** An npm-shaped tarball from a list of entries. */
+function tarball(
+  entries: {
+    name: string
+    body?: string
+    mode?: number
+    type?: string
+    linkname?: string
+    prefix?: string
+  }[],
+) {
+  const blocks: Buffer[] = []
+  for (const entry of entries) {
+    const body = Buffer.from(entry.body ?? "", "utf8")
+    blocks.push(tarHeader(entry.name, body.length, entry))
+    blocks.push(body, Buffer.alloc((512 - (body.length % 512)) % 512))
+  }
+  blocks.push(Buffer.alloc(1024))
+  return gzipSync(Buffer.concat(blocks))
+}
+
+/** The publishable metadata for a tarball, with the hash npm records for it. */
+function metadata(
+  name: string,
+  version: string,
+  packed: Buffer,
+  dependencies: Record<string, string> = {},
+) {
+  return {
+    name,
+    version,
+    dependencies,
+    dist: {
+      integrity: `sha512-${createHash("sha512").update(packed).digest("base64")}`,
+      shasum: createHash("sha1").update(packed).digest("hex"),
+      tarball: `http://localhost/${name}/-/${name}-${version}.tgz`,
+    },
+  }
+}
+
+/** A registry that answers from memory, recording every request. */
+function fakeRegistry(packages: Record<string, { metadata: unknown; tarball: Buffer }>) {
+  const asked: string[] = []
+  const registry: Registry = {
+    metadata: async (name, version) => {
+      asked.push(`${name}@${version}`)
+      const entry = packages[`${name}@${version}`]
+      if (!entry) {
+        throw new Error(`the npm registry answered 404 Not Found for ${name}@${version}`)
+      }
+      return entry.metadata
+    },
+    tarball: async (name, version) => {
+      asked.push(`${name}@${version} tarball`)
+      const entry = packages[`${name}@${version}`]
+      if (!entry) {
+        throw new Error(`the npm registry answered 404 Not Found for ${name}@${version}`)
+      }
+      return entry.tarball
+    },
+  }
+  return { asked, registry }
+}
+
+const host = process.platform === "darwin" ? `darwin-${process.arch}` : null
+
+test("the package manager comes from the process, then a lockfile, then the manifest", () => {
+  const directory = join(root, "manager")
+  mkdirSync(directory, { recursive: true })
+  assert.equal(packageManager(directory, {}), "npm")
+  for (const [agent, expected] of [
+    ["npm/11.21.3 node/v24.24.0 linux x64", "npm"],
+    ["pnpm/11.29.1 npm/? node/v24.24.0 linux x64", "pnpm"],
+    ["yarn/4.5.0 npm/? node/v24.24.0 linux x64 workspaces/false", "yarn"],
+    ["bun/1.2.0 npm/? node/v24.24.0 linux x64", "bun"],
+  ] as const) {
+    assert.equal(packageManager(directory, { npm_config_user_agent: agent }), expected)
+  }
+  writeFileSync(join(directory, "pnpm-lock.yaml"), "lockfileVersion: 9\n")
+  assert.equal(packageManager(directory, {}), "pnpm")
+  assert.equal(
+    packageManager(directory, { npm_config_user_agent: "npm/11.21.3 node/v24.24.0" }),
+    "npm",
+  )
+  rmSync(join(directory, "pnpm-lock.yaml"))
+  writeFileSync(join(directory, "bun.lock"), "")
+  assert.equal(packageManager(directory, {}), "bun")
+  rmSync(join(directory, "bun.lock"))
+  writeFileSync(join(directory, "package.json"), '{"packageManager": "yarn@4.5.0"}\n')
+  assert.equal(packageManager(directory, {}), "yarn")
+})
+
+test("hints give each package manager its own command", () => {
+  assert.equal(addCommand("npm"), "npm install -D scriptc")
+  assert.equal(addCommand("pnpm"), "pnpm add -D scriptc")
+  assert.equal(addCommand("yarn"), "yarn add -D scriptc")
+  assert.equal(addCommand("bun"), "bun add -d scriptc")
+  assert.equal(rebuildCommand("pnpm"), "pnpm approve-builds, then pnpm rebuild scriptc")
+  assert.equal(rebuildCommand("npm"), "npm rebuild scriptc")
+  assert.equal(rebuildCommand("yarn"), null)
+  assert.equal(rebuildCommand("bun"), null)
+})
+
+test("the native package name follows the host", () => {
+  assert.equal(nativePackageName("linux", "x64", "glibc"), "@scriptc/cli-linux-x64-gnu")
+  assert.equal(nativePackageName("linux", "arm64", "musl"), "@scriptc/cli-linux-arm64-musl")
+  assert.equal(nativePackageName("darwin", "arm64", null), "@scriptc/cli-darwin-arm64")
+  assert.equal(nativePackageName("darwin", "x64", null), "@scriptc/cli-darwin-x64")
+  assert.equal(nativePackageName("win32", "x64", null), "@scriptc/cli-win32-x64-msvc")
+  assert.throws(() => nativePackageName("linux", "x64", null), /C library/)
+  assert.throws(() => nativePackageName("freebsd", "x64", null), /no compiler for freebsd-x64/)
+  assert.equal(cacheRoot({ XDG_CACHE_HOME: "/tmp/cache" }), join("/tmp/cache", "tui"))
+})
+
+test("registry URLs and published hashes", () => {
+  assert.equal(
+    metadataUrl("@scriptc/cli-linux-x64-gnu", "0.6.0"),
+    "https://registry.npmjs.org/@scriptc%2fcli-linux-x64-gnu/0.6.0",
+  )
+  assert.equal(
+    tarballUrl("@scriptc/cli-linux-x64-gnu", "0.6.0"),
+    "https://registry.npmjs.org/@scriptc/cli-linux-x64-gnu/-/cli-linux-x64-gnu-0.6.0.tgz",
+  )
+  assert.equal(
+    tarballUrl("scriptc", "0.6.0"),
+    "https://registry.npmjs.org/scriptc/-/scriptc-0.6.0.tgz",
+  )
+  assert.deepEqual(integrityOf({ dist: { integrity: "sha512-abc", shasum: "f".repeat(40) } }), {
+    algorithm: "sha512",
+    value: "abc",
+  })
+  assert.deepEqual(integrityOf({ dist: { shasum: "A".repeat(40) } }), {
+    algorithm: "sha1",
+    value: "a".repeat(40),
+  })
+  assert.equal(integrityOf({ dist: {} }), null)
+  assert.equal(integrityOf(null), null)
+
+  const packed = Buffer.from("compiler")
+  const good = integrityOf({
+    dist: { integrity: `sha512-${createHash("sha512").update(packed).digest("base64")}` },
+  })
+  assert.doesNotThrow(() => verifyIntegrity(packed, good, "x@1.0.0"))
+  assert.throws(
+    () => verifyIntegrity(Buffer.from("other"), good, "x@1.0.0"),
+    /does not match the hash/,
+  )
+  assert.throws(() => verifyIntegrity(packed, null, "x@1.0.0"), /publishes no hash/)
+})
+
+test("a tarball unpacks with its modes, long names and links", () => {
+  const destination = join(root, "unpack")
+  const packed = tarball([
+    { name: "package/package.json", body: '{"name": "x", "version": "1.0.0"}\n' },
+    { name: "package/dist/bin/compiler", body: "#!/bin/sh\n", mode: 0o755 },
+    { name: "package/dist/lib/readme.md", body: "readme\n" },
+    {
+      name: "deep.txt",
+      prefix: `package/dist/lib/nested/${"d".repeat(60)}`,
+      body: "deep\n",
+    },
+    { name: "package/dist/lib/link", type: "2", linkname: "readme.md" },
+  ])
+  assert.equal(extractTarball(packed, destination), 5)
+  assert.equal(
+    readFileSync(join(destination, "package.json"), "utf8"),
+    '{"name": "x", "version": "1.0.0"}\n',
+  )
+  const compiler = join(destination, "dist", "bin", "compiler")
+  assert.equal(statSync(compiler).mode & 0o111, 0o111)
+  assert.equal(statSync(join(destination, "dist", "lib", "readme.md")).mode & 0o111, 0)
+  assert.equal(
+    readFileSync(join(destination, "dist", "lib", "nested", "d".repeat(60), "deep.txt"), "utf8"),
+    "deep\n",
+  )
+  assert.equal(readFileSync(join(destination, "dist", "lib", "link"), "utf8"), "readme\n")
+
+  assert.equal(entryPath(destination, "package/"), null)
+  assert.throws(() => entryPath(destination, "package/../../etc/passwd"), /outside its package/)
+  assert.throws(() => entryPath(destination, "/etc/passwd"), /outside its package/)
+  assert.throws(
+    () => entryPath(destination, "package/link", "../../../etc/passwd"),
+    /link outside its package/,
+  )
+})
+
+test("a tarball that leaves its package behind is refused", () => {
+  const destination = join(root, "escape")
+  mkdirSync(destination, { recursive: true })
+  assert.throws(
+    () => extractTarball(tarball([{ name: "package/../../escaped", body: "no\n" }]), destination),
+    /outside its package/,
+  )
+  assert.equal(existsSync(join(root, "escaped")), false)
+})
+
+test("a missing platform package is downloaded once, then reused", async () => {
+  const project = join(root, "download-project")
+  const scriptc = join(project, "node_modules", "scriptc")
+  mkdirSync(scriptc, { recursive: true })
+  writeFileSync(join(project, "package.json"), '{"name": "app", "type": "module"}\n')
+  writeFileSync(
+    join(scriptc, "package.json"),
+    `{"name": "scriptc", "version": "${SCRIPTC_VERSION}", "bin": {"scriptc": "launcher.mjs"}}\n`,
+  )
+  writeFileSync(
+    join(scriptc, "launcher.mjs"),
+    "// the real launcher: it materializes the compiler\n",
+  )
+
+  const cache = join(root, "cache")
+  const env = { PATH: "", XDG_CACHE_HOME: cache }
+  const tool = findScriptc({ cwd: project, env })
+  assert.equal(tool.command, join(scriptc, "launcher.mjs"))
+  assert.notEqual(tool.missing, null, "the platform package is missing, so tui downloads it")
+
+  const name = tool.missing?.packageName ?? ""
+  const version = tool.missing?.version ?? ""
+  const platform = tarball([
+    { name: "package/package.json", body: `{"name": "${name}", "version": "${version}"}\n` },
+    { name: "package/dist/bin/scriptc", body: "\0binary\n", mode: 0o755 },
+  ])
+  const llvmName = `${name.replace(/^@scriptc\//, "@scriptc/llvm-")}`
+  const llvm = tarball([
+    { name: "package/package.json", body: `{"name": "${llvmName}", "version": "${version}"}\n` },
+  ])
+  const { asked, registry } = fakeRegistry({
+    [`${name}@${version}`]: {
+      metadata: metadata(name, version, platform, { [llvmName]: version }),
+      tarball: platform,
+    },
+    [`${llvmName}@${version}`]: { metadata: metadata(llvmName, version, llvm), tarball: llvm },
+  })
+
+  const first = await provisionToolchain({
+    scriptcDirectory: scriptc,
+    packageName: name,
+    version,
+    env,
+    registry,
+  })
+  const directory = join(cache, "tui", `${name.replace(/\//g, "+")}@${version}`)
+  assert.equal(first, join(directory, "node_modules", "scriptc", "launcher.mjs"))
+  assert.equal(readFileSync(first, "utf8"), "// the real launcher: it materializes the compiler\n")
+  assert.ok(
+    existsSync(join(directory, "node_modules", ...name.split("/"), "dist", "bin", "scriptc")),
+  )
+  assert.ok(existsSync(join(directory, "node_modules", ...llvmName.split("/"), "package.json")))
+  assert.deepEqual(
+    readdirSync(cache).filter((entry) => entry.includes(".tmp-")),
+    [],
+    "the staging directory is renamed into place",
+  )
+
+  // A second run reads the cache and asks the registry for nothing.
+  const before = asked.length
+  assert.equal(
+    await provisionToolchain({
+      scriptcDirectory: scriptc,
+      packageName: name,
+      version,
+      env,
+      registry,
+    }),
+    first,
+  )
+  assert.equal(asked.length, before)
+
+  // A hash that does not match leaves no cache entry behind.
+  const lying = fakeRegistry({
+    [`${name}@${version}`]: {
+      metadata: {
+        ...metadata(name, version, platform, {}),
+        dist: { integrity: "sha512-AAAA", tarball: "x" },
+      },
+      tarball: platform,
+    },
+  })
+  rmSync(directory, { recursive: true, force: true })
+  await assert.rejects(
+    provisionToolchain({
+      scriptcDirectory: scriptc,
+      packageName: name,
+      version,
+      env,
+      registry: lying.registry,
+    }),
+    /does not match the hash the npm registry publishes/,
+  )
+  assert.equal(existsSync(join(directory, "node_modules", "scriptc", "launcher.mjs")), false)
+  assert.deepEqual(
+    readdirSync(join(cache, "tui")).filter((entry) => entry.includes(".tmp-")),
+    [],
+  )
+})
+
+test("runScriptc downloads the toolchain a package manager skipped, then runs it", async () => {
+  const project = join(root, "run-project")
+  const scriptc = join(project, "node_modules", "scriptc")
+  mkdirSync(scriptc, { recursive: true })
+  writeFileSync(join(project, "package.json"), '{"name": "app"}\n')
+  writeFileSync(
+    join(scriptc, "package.json"),
+    `{"name": "scriptc", "version": "${SCRIPTC_VERSION}", "bin": {"scriptc": "launcher.mjs"}}\n`,
+  )
+  const log = join(project, "launcher.log")
+  writeFileSync(
+    join(scriptc, "launcher.mjs"),
+    `import { appendFileSync } from "node:fs"\nappendFileSync(${JSON.stringify(log)}, \`${'${process.argv.slice(2).join(" ")}'}\\n\`)\nprocess.exitCode = 9\n`,
+  )
+
+  const cache = join(root, "run-cache")
+  const env = { PATH: "", XDG_CACHE_HOME: cache }
+  const tool = findScriptc({ cwd: project, env })
+  const name = tool.missing?.packageName ?? ""
+  const version = tool.missing?.version ?? ""
+  const platform = tarball([
+    { name: "package/package.json", body: `{"name": "${name}", "version": "${version}"}\n` },
+  ])
+  const { registry } = fakeRegistry({
+    [`${name}@${version}`]: { metadata: metadata(name, version, platform), tarball: platform },
+  })
+
+  const code = await runScriptc(tool, ["build", "app.ts"], { cwd: project, env, registry })
+  assert.equal(code, 9)
+  assert.equal(readFileSync(log, "utf8"), "build app.ts\n")
+
+  // The tool that ran is the one in the cache, not the project's launcher.
+  const resolved = await resolveToolchain(tool, { env, registry })
+  assert.match(resolved.command, /cache/)
+  assert.equal(resolved.missing, null)
+})
+
+test("a scriptc with no launcher is reported instead of downloaded", async () => {
+  const project = join(root, "no-launcher")
+  const scriptc = join(project, "node_modules", "scriptc")
+  mkdirSync(scriptc, { recursive: true })
+  writeFileSync(join(project, "package.json"), '{"name": "app"}\n')
+  writeFileSync(
+    join(scriptc, "package.json"),
+    `{"name": "scriptc", "version": "${SCRIPTC_VERSION}", "scripts": {"postinstall": "node scripts/install-native.mjs"}}\n`,
+  )
+  const cache = join(root, "no-launcher-cache")
+  const env = { PATH: "", XDG_CACHE_HOME: cache }
+  // scriptc 0.5 installed its compiler in a postinstall script, so it has no launcher to reuse.
+  assert.throws(
+    () => findScriptc({ cwd: project, env }),
+    /scriptc is installed but its compiler is missing\. Run: npm rebuild scriptc/,
+  )
+  await assert.rejects(
+    provisionToolchain({
+      scriptcDirectory: scriptc,
+      packageName: "scriptc",
+      version: SCRIPTC_VERSION,
+      env,
+      registry: fakeRegistry({}).registry,
+    }),
+    /no launcher/,
+  )
+  assert.deepEqual(readdirSync(join(cache, "tui")), [], "nothing is left in the cache")
+})
+
+test("a failed download says what could not be fetched", async () => {
+  const project = join(root, "failed-download")
+  const scriptc = join(project, "node_modules", "scriptc")
+  mkdirSync(scriptc, { recursive: true })
+  writeFileSync(join(project, "package.json"), '{"name": "app"}\n')
+  writeFileSync(
+    join(scriptc, "package.json"),
+    `{"name": "scriptc", "version": "${SCRIPTC_VERSION}", "bin": {"scriptc": "launcher.mjs"}}\n`,
+  )
+  writeFileSync(join(scriptc, "launcher.mjs"), "// launcher\n")
+  const tool = findScriptc({ cwd: project, env: { PATH: "", XDG_CACHE_HOME: join(root, "f") } })
+  const name = tool.missing?.packageName ?? ""
+  await assert.rejects(
+    runScriptc(tool, ["build"], {
+      cwd: project,
+      env: { PATH: "", XDG_CACHE_HOME: join(root, "failed-cache") },
+      registry: fakeRegistry({}).registry,
+    }),
+    (error: unknown) =>
+      error instanceof CommandError &&
+      error.message.startsWith(`could not download ${name}@${SCRIPTC_VERSION}`) &&
+      /404/.test(error.message),
+  )
+})
+
+test("the mac host has its own native package", { skip: host === null }, () => {
+  assert.equal(nativePackageName("darwin", process.arch, null), `@scriptc/cli-${host}`)
+})

@@ -114,7 +114,8 @@ test("init writes app.ts and package.json", () => {
   assert.match(manifest.scripts?.check ?? "", /tui check/)
   assert.match(manifest.scripts?.start ?? "", /tui run/)
   assert.equal(manifest.dependencies?.tui, `^${packageVersion}`)
-  assert.equal(manifest.devDependencies?.scriptc, "0.6.0")
+  // scriptc comes with tui, so the project never installs it itself.
+  assert.equal(manifest.devDependencies?.scriptc, undefined)
   assert.match(result.stdout, /npm install/)
 })
 

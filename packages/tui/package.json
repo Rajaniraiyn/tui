@@ -70,13 +70,8 @@
   "engines": {
     "node": ">=24"
   },
-  "peerDependencies": {
-    "scriptc": ">=0.5.1 <0.7.0"
-  },
-  "peerDependenciesMeta": {
-    "scriptc": {
-      "optional": true
-    }
+  "dependencies": {
+    "scriptc": "^0.6.0"
   },
   "devDependencies": {
     "@scriptc/types": "0.6.0"
