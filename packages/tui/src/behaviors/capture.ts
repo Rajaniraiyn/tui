@@ -9,14 +9,33 @@ import type { Key } from "../terminal/keys.ts"
  * Losing the terminal's focus ends it, and with `cancelOnEscape` Escape ends it before an
  * open dialog or the app sees the key. `onCancel` runs for either and when a modal opens over the
  * part, unless an agent step's policy doesn't reach the capture owner: then it ends with no
- * callback.
+ * callback. Starting a capture cancels the one in force first, and gives way to a capture that
+ * cancel starts.
  * @experimental
  */
 function startCapture(
   frame: Frame,
   handler: (key: Key) => boolean,
   options?: PointerCaptureOptions,
-): void {
+) {
+  const attempt = (frame.captureId ?? 0) + 1
+  frame.captureId = attempt
+  const cancelPrevious = frame.cancelPointer
+  const previous = frame.captureEnd
+  if (cancelPrevious || previous) {
+    frame.captureEnd = null
+    frame.captureKey = null
+    frame.cancelPointer = undefined
+    frame.captureTrap = ""
+    if (cancelPrevious) {
+      cancelPrevious()
+    } else {
+      previous?.(true)
+    }
+    if (frame.captureId !== attempt || frame.captureEnd) {
+      return
+    }
+  }
   const root = frame.pointerRoot
   const onCancel = options?.onCancel
   const cancelOnEscape = options?.cancelOnEscape === true
@@ -26,13 +45,18 @@ function startCapture(
     const check = frame.keysFirstAllowed
     return !check || (root !== "" && check(root))
   }
-  const cancel = () => {
-    const mayCancel = allowed()
-    active = false
-    if (frame.captureKey === captureKey) {
-      endCapture(frame)
+  const end = (cancel: boolean) => {
+    if (!active) {
+      return
     }
-    if (mayCancel) {
+    active = false
+    if (frame.captureId === attempt) {
+      frame.captureEnd = null
+      frame.captureKey = null
+      frame.cancelPointer = undefined
+      frame.captureTrap = ""
+    }
+    if (cancel) {
       onCancel?.()
     }
   }
@@ -48,41 +72,32 @@ function startCapture(
         frame.pointer.y = mouse.y
         const handled = handler(key)
         if (action === "release") {
-          active = false
-          if (frame.captureKey === captureKey) {
-            endCapture(frame)
-          }
+          end(false)
         }
         return handled ? 1 : 3
       }
       return 0
     }
     if (key.name === "blur" && allowed()) {
-      cancel()
+      end(true)
     } else if (key.name === "escape" && cancelOnEscape && allowed()) {
-      cancel()
+      end(true)
       return 2
     }
     return 0
   }
   frame.captureTrap = frame.pointerTrap
-  frame.cancelPointer = cancel
+  frame.cancelPointer = () => end(allowed())
   frame.captureKey = captureKey
+  frame.captureEnd = end
 }
 
-/** Ends the frame's capture, forgetting the trap it was drawn in. */
-function endCapture(frame: Frame) {
-  frame.captureKey = null
-  frame.cancelPointer = undefined
-  frame.captureTrap = ""
-}
-
-/** Starts a capture, installing the behavior on the frame on first use. */
+/** Starts a capture, installing the behavior on the frame on first use. @experimental */
 function capturePointer(
   frame: Frame,
   handler: (key: Key) => boolean,
   options?: PointerCaptureOptions,
-): void {
+) {
   installPointerCapture(frame)
   startCapture(frame, handler, options)
 }
@@ -92,20 +107,28 @@ function capturePointer(
  * captures the pointer does not link the behavior. Every capture entry point calls it.
  * @experimental
  */
-function installPointerCapture(frame: Frame): void {
+function installPointerCapture(frame: Frame) {
   if (frame.capturePointer) {
     return
   }
   frame.capturePointer = (handler, options) => startCapture(frame, handler, options)
-  frame.releasePointer = () => endCapture(frame)
+  frame.releasePointer = () => {
+    releasePointer(frame)
+  }
 }
 
 /**
  * Stops the frame's capture without running its `onCancel`, as a drag that refuses itself does.
  * @experimental
  */
-function releasePointer(frame: Frame): void {
-  endCapture(frame)
+function releasePointer(frame: Frame) {
+  if (frame.captureEnd) {
+    frame.captureEnd(false)
+    return
+  }
+  frame.captureKey = null
+  frame.cancelPointer = undefined
+  frame.captureTrap = ""
 }
 
 export { capturePointer, installPointerCapture, releasePointer }

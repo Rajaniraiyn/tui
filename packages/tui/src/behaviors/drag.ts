@@ -51,8 +51,9 @@ function createDrag(options: DragOptions) {
   let sample: DragSample | null = null
   let active = false
   let started = false
+  let generation = 0
+  let ownedId = 0
   let activeFrame: Frame | null = null
-  let ownKey: ((key: Key) => number) | null = null
   let lastX = 0
   let lastY = 0
 
@@ -75,31 +76,36 @@ function createDrag(options: DragOptions) {
     return created
   }
 
-  function finish(target: DragSample | null, canceled: boolean) {
-    if (!active || !target) {
+  function finish(target: DragSample | null, canceled: boolean, seq: number) {
+    if (!active || !target || seq !== generation) {
       return
     }
     active = false
     const frame = activeFrame
-    const own = ownKey
+    const owned = ownedId
     activeFrame = null
-    ownKey = null
+    ownedId = 0
+    if (frame && (owned === 0 || frame.captureId === owned)) {
+      frame.releasePointer?.()
+    }
     if (started) {
       started = false
       options.onEnd?.(target, canceled)
-    }
-    if (own === null || frame?.captureKey === own) {
-      frame?.releasePointer?.()
     }
   }
 
   /** Forgets a drag whose capture the frame ended without a callback. */
   function sync() {
-    if (active && ownKey !== null && activeFrame?.captureKey !== ownKey) {
+    if (
+      active &&
+      ownedId !== 0 &&
+      activeFrame !== null &&
+      (activeFrame.captureId !== ownedId || activeFrame.captureKey === null)
+    ) {
       active = false
       started = false
       activeFrame = null
-      ownKey = null
+      ownedId = 0
     }
   }
 
@@ -115,7 +121,7 @@ function createDrag(options: DragOptions) {
     lastY = y
   }
 
-  function move(target: DragSample, key: Key, x: number, y: number) {
+  function move(target: DragSample, key: Key, x: number, y: number, seq: number) {
     if (!active) {
       return false
     }
@@ -127,7 +133,7 @@ function createDrag(options: DragOptions) {
       }
       started = true
       if (options.onStart?.(target) === false) {
-        finish(target, true)
+        finish(target, true, seq)
         return true
       }
     }
@@ -148,9 +154,6 @@ function createDrag(options: DragOptions) {
         return false
       }
       const target = sampleFor(key)
-      active = true
-      activeFrame = frame
-      started = threshold === 0
       lastX = report.x
       lastY = report.y
       target.x = report.x
@@ -163,30 +166,39 @@ function createDrag(options: DragOptions) {
       target.stepY = 0
       target.key = key
       installPointerCapture(frame)
-      frame.capturePointer?.(
-        (next) => {
-          const now = next.mouse
-          if (!now) {
-            return false
-          }
-          if (now.action === "release") {
-            update(target, next, now.x, now.y)
-            finish(target, false)
-            return true
-          }
-          if (now.action === "drag" || now.action === "move") {
-            return move(target, next, now.x, now.y)
-          }
+      const before = frame.captureId ?? 0
+      const seq = ++generation
+      const onKey = (next: Key) => {
+        const now = next.mouse
+        if (!now) {
+          return false
+        }
+        if (now.action === "release") {
+          update(target, next, now.x, now.y)
+          finish(target, false, seq)
           return true
-        },
-        {
-          cancelOnEscape: options.cancelOnEscape === true,
-          onCancel: () => finish(target, true),
-        },
-      )
-      ownKey = frame.captureKey
+        }
+        if (now.action === "drag" || now.action === "move") {
+          return move(target, next, now.x, now.y, seq)
+        }
+        return true
+      }
+      frame.capturePointer?.(onKey, {
+        cancelOnEscape: options.cancelOnEscape === true,
+        onCancel: () => finish(target, true, seq),
+      })
+      if (generation !== seq) {
+        return true
+      }
+      if (frame.captureId !== undefined && frame.captureId !== before + 1) {
+        return true
+      }
+      active = true
+      started = threshold === 0
+      ownedId = frame.captureId ?? 0
+      activeFrame = frame
       if (started && options.onStart?.(target) === false) {
-        finish(target, true)
+        finish(target, true, seq)
       }
       return true
     }
@@ -204,7 +216,7 @@ function createDrag(options: DragOptions) {
     /** Ends an active drag as canceled. */
     cancel: () => {
       sync()
-      finish(sample, true)
+      finish(sample, true, generation)
     },
   }
 }

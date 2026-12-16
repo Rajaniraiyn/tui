@@ -79,7 +79,7 @@ function colorOf(color: Color | undefined) {
   if (typeof color === "number") {
     return Math.max(0, Math.min(255, color | 0))
   }
-  if (color.length !== 7) {
+  if (color.length !== 7 || color.charCodeAt(0) !== 0x23) {
     return DEFAULT_COLOR
   }
   let value = 0
@@ -93,9 +93,16 @@ function colorOf(color: Color | undefined) {
   return RGB | value
 }
 
-/** A channel's 8 bits, the low ones of `value`, as one of 32 levels. */
+/**
+ * A channel's 8 bits as one of 32 levels. A channel or a threshold off its own range is held to
+ * it, a threshold that isn't a number raising the level by nothing, so neither end can spill
+ * into another channel.
+ */
 function level(value: number, threshold: number) {
-  return Math.min(31, Math.floor(((value & 0xff) * 31) / 255 + threshold))
+  const channel = value >= 0 ? Math.min(value, 255) : 0
+  const raise = threshold >= 0 ? Math.min(threshold, 1) : 0
+  const raised = Math.floor((channel * 31) / 255 + raise)
+  return raised > 31 ? 31 : raised
 }
 
 /**
@@ -107,12 +114,12 @@ function level(value: number, threshold: number) {
 function rgb(fg: number, bg: number, fgThreshold: number = 0.5, bgThreshold: number = 0.5) {
   return (
     (PACKED |
-      (level(fg >> 16, fgThreshold) << 25) |
-      (level(fg >> 8, fgThreshold) << 20) |
-      (level(fg, fgThreshold) << 15) |
-      (level(bg >> 16, bgThreshold) << 10) |
-      (level(bg >> 8, bgThreshold) << 5) |
-      level(bg, bgThreshold)) >>>
+      (level((fg >> 16) & 0xff, fgThreshold) << 25) |
+      (level((fg >> 8) & 0xff, fgThreshold) << 20) |
+      (level(fg & 0xff, fgThreshold) << 15) |
+      (level((bg >> 16) & 0xff, bgThreshold) << 10) |
+      (level((bg >> 8) & 0xff, bgThreshold) << 5) |
+      level(bg & 0xff, bgThreshold)) >>>
     0
   )
 }
@@ -151,6 +158,7 @@ function createStyles() {
     generation++
   }
 
+  /** A URL's link number: URLs that clean up to the same text share one. */
   function linkOf(url: string | undefined) {
     if (!url) {
       return 0
@@ -167,9 +175,15 @@ function createStyles() {
         clean += url[index] ?? ""
       }
     }
+    const shared = linkIds.get(clean)
+    if (shared !== undefined) {
+      linkIds.set(url, shared)
+      return shared
+    }
     const id = linkUrls.length
-    linkUrls.push(clean)
     linkIds.set(url, id)
+    linkIds.set(clean, id)
+    linkUrls.push(clean)
     return id
   }
 
