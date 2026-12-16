@@ -537,7 +537,7 @@ function drawTree(frame: Frame, rect: Rect) {
         return
       }
       const rows = tree.api.rows()
-      const offset = tree.state.offset
+      const offset = tree.api.offset()
       for (let row = 0; row < sizes.rows && offset + row < rows.length; row++) {
         const entry = entries.get(rows[offset + row]?.value ?? "")
         if (!entry) {

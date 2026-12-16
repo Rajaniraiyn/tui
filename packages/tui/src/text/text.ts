@@ -500,10 +500,17 @@ function wrap(text: string, columns: number, ambiguousWidth: number = 1) {
 }
 
 /**
- * `text` cut to at most `columns`, ending in `ellipsis` when anything was cut.
+ * `text` cut to at most `columns`, ending in `ellipsis` when anything was cut. Without a number
+ * of columns to fit it, there's nothing to show.
  * @experimental
  */
 function truncate(text: string, columns: number, ellipsis = "…", ambiguousWidth: number = 1) {
+  if (!(columns > 0)) {
+    return ""
+  }
+  if (ambiguousWidth <= 2 && text.length * 2 <= columns) {
+    return text
+  }
   if (widthOf(text, ambiguousWidth) <= columns) {
     return text
   }

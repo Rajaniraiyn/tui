@@ -35,6 +35,9 @@ const DEFAULT_COLOR = -1
 const RGB = 0x1000000
 // A style id with this bit has its two colors in it, 5 bits a channel: see `rgb`.
 const PACKED = 0x80000000
+// The most styles a table keeps: an app that draws content in ever-new colors, like truecolor
+// text that never repeats, would otherwise grow it for as long as it runs.
+const MOST_STYLES = 1 << 16
 
 /** A color of 5 bits a channel, `0bRRRRRGGGGGBBBBB`, as `0xrrggbb`. */
 function unpack(value: number) {
@@ -76,7 +79,7 @@ function colorOf(color: Color | undefined) {
   if (typeof color === "number") {
     return Math.max(0, Math.min(255, color | 0))
   }
-  if (color.length !== 7) {
+  if (color.length !== 7 || color.charCodeAt(0) !== 0x23) {
     return DEFAULT_COLOR
   }
   let value = 0
@@ -90,9 +93,16 @@ function colorOf(color: Color | undefined) {
   return RGB | value
 }
 
-/** A channel's 8 bits, the low ones of `value`, as one of 32 levels. */
+/**
+ * A channel's 8 bits as one of 32 levels. A channel or a threshold off its own range is held to
+ * it, a threshold that isn't a number raising the level by nothing, so neither end can spill
+ * into another channel.
+ */
 function level(value: number, threshold: number) {
-  return Math.min(31, Math.floor(((value & 0xff) * 31) / 255 + threshold))
+  const channel = value >= 0 ? Math.min(value, 255) : 0
+  const raise = threshold >= 0 ? Math.min(threshold, 1) : 0
+  const raised = Math.floor((channel * 31) / 255 + raise)
+  return raised > 31 ? 31 : raised
 }
 
 /**
@@ -104,12 +114,12 @@ function level(value: number, threshold: number) {
 function rgb(fg: number, bg: number, fgThreshold: number = 0.5, bgThreshold: number = 0.5) {
   return (
     (PACKED |
-      (level(fg >> 16, fgThreshold) << 25) |
-      (level(fg >> 8, fgThreshold) << 20) |
-      (level(fg, fgThreshold) << 15) |
-      (level(bg >> 16, bgThreshold) << 10) |
-      (level(bg >> 8, bgThreshold) << 5) |
-      level(bg, bgThreshold)) >>>
+      (level((fg >> 16) & 0xff, fgThreshold) << 25) |
+      (level((fg >> 8) & 0xff, fgThreshold) << 20) |
+      (level(fg & 0xff, fgThreshold) << 15) |
+      (level((bg >> 16) & 0xff, bgThreshold) << 10) |
+      (level((bg >> 8) & 0xff, bgThreshold) << 5) |
+      level(bg & 0xff, bgThreshold)) >>>
     0
   )
 }
@@ -131,7 +141,24 @@ function createStyles() {
   const linkUrls: string[] = [""]
   // The ids, in a table for each set of attributes, by the two colors.
   const tables: Map<number, number>[] = [new Map([[0, 0]])]
+  // Counts the tables started over: every id from before one is a style of another table.
+  let generation = 0
 
+  /** Starts the tables over, with only the terminal's default style in them. */
+  function reset() {
+    foregrounds.length = 1
+    backgrounds.length = 1
+    attributes.length = 1
+    links.length = 1
+    linkIds.clear()
+    linkIds.set("", 0)
+    linkUrls.length = 1
+    tables.length = 0
+    tables.push(new Map([[0, 0]]))
+    generation++
+  }
+
+  /** A URL's link number: URLs that clean up to the same text share one. */
   function linkOf(url: string | undefined) {
     if (!url) {
       return 0
@@ -148,9 +175,15 @@ function createStyles() {
         clean += url[index] ?? ""
       }
     }
+    const shared = linkIds.get(clean)
+    if (shared !== undefined) {
+      linkIds.set(url, shared)
+      return shared
+    }
     const id = linkUrls.length
-    linkUrls.push(clean)
     linkIds.set(url, id)
+    linkIds.set(clean, id)
+    linkUrls.push(clean)
     return id
   }
 
@@ -177,6 +210,12 @@ function createStyles() {
   }
 
   function style(input: StyleInput) {
+    // A full table starts over: an app that asks for a style for every color it shows would grow
+    // it without end. Every id from before the start is gone, and `generation` says so. The
+    // start comes first, so the link this style is given is one of the table it lands in.
+    if (foregrounds.length >= MOST_STYLES) {
+      reset()
+    }
     const attrs =
       (input.bold ? BOLD : 0) |
       (input.dim ? DIM : 0) |
@@ -192,6 +231,9 @@ function createStyles() {
    * what a canvas draws each cell with, without a style to read.
    */
   function colors(fg: number, bg: number) {
+    if (foregrounds.length >= MOST_STYLES) {
+      reset()
+    }
     return idOf(
       fg < 0 ? DEFAULT_COLOR : RGB | (fg & 0xffffff),
       bg < 0 ? DEFAULT_COLOR : RGB | (bg & 0xffffff),
@@ -199,7 +241,18 @@ function createStyles() {
     )
   }
 
-  return { attributes, backgrounds, colors, foregrounds, links, rgb, style }
+  return {
+    attributes,
+    backgrounds,
+    colors,
+    foregrounds,
+    // Counts the times the tables started over, as they do when they fill: ids from before a
+    // start are gone.
+    generation: () => generation,
+    links,
+    rgb,
+    style,
+  }
 }
 
 /** @experimental */

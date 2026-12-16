@@ -229,6 +229,51 @@ test("a thousand nodes draw only the rows in view, and scroll to the selection",
   assert.equal(app.screen()[19], "▾ Root9")
 })
 
+test("a tree keeps its hint as rows move, and when its owner refuses the keys", () => {
+  const list: TreeItem[] = Array.from({ length: 1000 }, (_, index) => ({
+    value: `node-${index}`,
+    label: `Node${index}`,
+    children: [{ value: `leaf-${index}`, label: `Leaf${index}` }],
+  }))
+  let at = "node-999"
+  let state: { highlightIndex: number } | undefined
+  const expansions: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Tree.Root(
+        frame,
+        {
+          items: list,
+          highlighted: at,
+          loop: false,
+          onExpandedChange: (values) => expansions.push(values.join(",")),
+        },
+        (root) => {
+          state = root.state
+          Tree.Content(root, frame.rect)
+        },
+      ),
+  })
+  assert.deepEqual(app.screen(), ["▸ Node997", "▸ Node998", "▸ Node999"])
+  app.press("right")
+  assert.deepEqual(expansions, ["node-999"], "Right opens the row the hint names")
+  const moved = list[999]!
+  list.splice(999, 1)
+  list.unshift(moved)
+  app.frame.redraw()
+  app.settle()
+  assert.deepEqual(app.screen(), ["▾ Node999", "    Leaf999", "▸ Node0"])
+  assert.equal(state?.highlightIndex, 0, "the hint follows the row a reorder moved")
+  app.press("down")
+  assert.equal(state?.highlightIndex, 0, "a refused key leaves the hint on the highlight")
+  at = "node-1"
+  app.frame.redraw()
+  app.settle()
+  assert.equal(state?.highlightIndex, 3, "the hint follows the row the owner picks")
+})
+
 interface MutableItem {
   value: string
   label: string
@@ -419,4 +464,63 @@ test("a controlled tree folded by its owner highlights the branch its row is ins
   assert.equal(at, "a")
   // A value the tree doesn't have still falls back to the first row.
   assert.equal(flattenTree(items, expanded)[0]?.value, "a")
+})
+
+test("the keys and typeahead skip a disabled node", () => {
+  const some: readonly TreeItem[] = [
+    { value: "a", label: "Alpha" },
+    { value: "b", label: "Bravo", disabled: true },
+    { value: "c", label: "Charlie" },
+  ]
+  const highlighted: string[] = []
+  const picks: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame: Frame) =>
+      Tree.Root(
+        frame,
+        {
+          items: some,
+          loop: false,
+          onHighlight: (value) => highlighted.push(value),
+          onValueChange: (value) => picks.push(value),
+        },
+        (root) => Tree.Content(root, frame.rect),
+      ),
+  })
+  assert.deepEqual(app.screen(), ["  Alpha", "  Bravo", "  Charlie"])
+  app.press("down")
+  app.press("b")
+  assert.ok(!highlighted.includes("b"), highlighted.join(","))
+  assert.equal(highlighted.at(-1), "c")
+  app.press("enter")
+  assert.deepEqual(picks, ["c"])
+})
+
+test("the keys stop at a disabled node below the fold", () => {
+  const rows: readonly TreeItem[] = [
+    { value: "a", label: "Alpha" },
+    { value: "b", label: "Bravo" },
+    { value: "c", label: "Charlie" },
+    { value: "d", label: "Delta" },
+    { value: "e", label: "Echo", disabled: true },
+  ]
+  const highlighted: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame: Frame) =>
+      Tree.Root(
+        frame,
+        { items: rows, loop: false, onHighlight: (value) => highlighted.push(value) },
+        (root) => Tree.Content(root, frame.rect),
+      ),
+  })
+  for (let press = 0; press < 4; press++) {
+    app.press("down")
+  }
+  assert.ok(!highlighted.includes("e"), `Echo is disabled, drawn or not: ${highlighted.join(",")}`)
+  assert.equal(highlighted.at(-1), "d")
+  assert.deepEqual(app.screen(), ["  Bravo", "  Charlie", "  Delta"], "the view stays on Delta")
 })

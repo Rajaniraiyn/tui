@@ -64,6 +64,20 @@ test("a joined BMP pictograph is two columns wide", () => {
   assert.deepEqual(wrap("❤‍❤x", 2), ["❤‍❤", "x"])
 })
 
+test("truncate has nothing to show without a count of columns, and keeps what fits", () => {
+  for (const columns of [Number.NaN, -3]) {
+    assert.equal(truncate("hello", columns), "", `${columns} columns`)
+  }
+  assert.equal(truncate("hello", Number.POSITIVE_INFINITY), "hello")
+  for (const text of ["", "hello world", "漢字", "👨‍👩‍👧", "e\u0301", "❤️"]) {
+    for (let columns = text.length * 2; columns <= text.length * 2 + 6; columns++) {
+      assert.equal(truncate(text, columns), text, `${JSON.stringify(text)} in ${columns}`)
+    }
+  }
+  assert.equal(truncate("±", 3, "", 3), "±", "three columns hold it when it takes three")
+  assert.equal(truncate("±", 2, "", 3), "", "three columns of character don't fit two")
+})
+
 function fullBoundary(text: string, index: number) {
   let at = 0
   while (at < text.length) {

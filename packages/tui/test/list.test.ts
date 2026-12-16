@@ -5,7 +5,7 @@ import {
   createList,
   createSelection,
   createTestApp,
-  createTypeahead,
+  createTypeaheadState,
   definePrimitive,
   type CollectionEntry,
   type Key,
@@ -55,6 +55,7 @@ function harness(
     wheelAsArrows?: boolean
     selectAll?: boolean
     cancelHighlight?: boolean
+    orientation?: "vertical" | "horizontal" | "both"
     onEnter?: (current: string, key: Key) => boolean
   } = {},
 ) {
@@ -62,7 +63,7 @@ function harness(
   const changes: string[] = []
   const collection = createCollection({ entries: () => entries })
   const list = createList({
-    collection,
+    source: collection,
     highlighted: {
       get: () => state.highlighted,
       set: (value, reason) => {
@@ -83,15 +84,16 @@ function harness(
     },
     selectionMode: () => (options.multiple ? "multiple" : "single"),
     selection: createSelection,
-    typeahead: createTypeahead,
+    typeahead: () => createTypeaheadState(),
     activation: () => options.activation ?? "manual",
     loop: () => options.loop ?? false,
+    orientation: () => options.orientation ?? "vertical",
     multipleClick: () => options.multipleClick ?? "replace",
     wheelAsArrows: () => options.wheelAsArrows === true,
     selectAll: () => options.selectAll !== false,
     onEnter: options.onEnter,
   })
-  return { list, state, changes }
+  return { list, state, changes, options }
 }
 
 test("current takes the selected value, the highlight, then the first enabled item", () => {
@@ -105,6 +107,14 @@ test("current takes the selected value, the highlight, then the first enabled it
   assert.equal(run.list.current(), "c", "a disabled highlight falls back to the selection")
   run.state.selected = []
   assert.equal(run.list.current(), "a")
+})
+
+test("the arrows follow the orientation its owner returns after the list is created", () => {
+  const run = harness()
+  assert.equal(run.list.keys(key("right")), false, "a vertical list leaves Right to the app")
+  run.options.orientation = "both"
+  assert.equal(run.list.keys(key("right")), true)
+  assert.equal(run.state.highlighted, "c", "Right moves down, past the disabled Bravo")
 })
 
 test("navigation skips disabled items and loops when asked", () => {
@@ -239,7 +249,7 @@ test("a primitive can compose createList for keys, wheel, and drawing", () => {
     api: (context, state) => {
       const collection = createCollection({ entries: () => entries })
       const list = createList({
-        collection,
+        source: collection,
         highlighted: {
           get: () => state.highlighted,
           set: (value) => {
@@ -258,10 +268,10 @@ test("a primitive can compose createList for keys, wheel, and drawing", () => {
           return true
         },
         selection: createSelection,
-        typeahead: createTypeahead,
+        typeahead: () => createTypeaheadState(),
         loop: () => true,
       })
-      return { list }
+      return { list, collection }
     },
     slots: (slot, Root) => {
       const Content = slot("content", {
@@ -269,7 +279,7 @@ test("a primitive can compose createList for keys, wheel, and drawing", () => {
         keys: (pressed, part) => part.api.list.keys(pressed),
         wheel: (pressed, part) => part.api.list.wheel(pressed, part.rect.rows, 1),
         draw: (part) => {
-          const rows = part.api.list.collection.rows()
+          const rows = part.api.collection.rows()
           const current = part.api.list.current()
           for (let index = 0; index < rows.length; index++) {
             const row = rows[index]
@@ -301,7 +311,7 @@ test("a plain list without a selection or typeahead only moves the highlight", (
   const state = { highlighted: "" }
   const collection = createCollection({ entries: () => entries })
   const list = createList({
-    collection,
+    source: collection,
     highlighted: {
       get: () => state.highlighted,
       set: (value) => {
@@ -329,7 +339,7 @@ test("a typeahead without a selection moves the highlight only", () => {
   const state = { highlighted: "" }
   const collection = createCollection({ entries: () => entries })
   const list = createList({
-    collection,
+    source: collection,
     highlighted: {
       get: () => state.highlighted,
       set: (value) => {
@@ -339,7 +349,7 @@ test("a typeahead without a selection moves the highlight only", () => {
     },
     selected: () => [],
     setSelected: () => false,
-    typeahead: createTypeahead,
+    typeahead: () => createTypeaheadState(),
   })
   assert.equal(list.selection, null)
   assert.equal(list.keys(key("char", { text: "d" })), true)

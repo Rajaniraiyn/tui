@@ -118,6 +118,25 @@ interface Region {
   wheel: ((key: Key) => boolean) | null
 }
 
+/** A cursor's shape, as a terminal draws it: a block, an underline, or a bar. @experimental */
+type CursorShape = "block" | "underline" | "bar"
+
+/**
+ * Where the terminal's cursor shows, and how it's drawn.
+ * @experimental
+ */
+interface Cursor {
+  x: number
+  y: number
+  /**
+   * A block, an underline or a bar; the terminal's own when it isn't given. On leaving, the app
+   * writes DECSCUSR 0, which a terminal draws as its default shape: xterm's blinking block.
+   */
+  shape?: CursorShape
+  /** Whether the shape blinks: it does unless this is false. */
+  blink?: boolean
+}
+
 /**
  * What a view draws into: the screen, its styles, and where the terminal's cursor goes.
  * @experimental
@@ -164,8 +183,12 @@ interface Frame {
    * cells it has; null when neither says.
    */
   pixelSize: PixelSize | null
-  /** Where the cursor shows, or null to hide it. A text input sets it while focused. */
-  cursor: { x: number; y: number } | null
+  /**
+   * Where the cursor shows, or null to hide it. A text input sets it while focused. `shape` and
+   * `blink` ask for how the terminal draws it, written only when they change; the terminal's
+   * default shape comes back as the app stops.
+   */
+  cursor: Cursor | null
   /** Milliseconds from the app's start to this frame: what an animation is drawn at. */
   time: number
   /** Milliseconds since the frame before, 0 for the first: how far a game moves things. */
@@ -205,6 +228,13 @@ interface Frame {
    * sets it, and it clears on release.
    */
   captureKey: ((key: Key) => 0 | 1 | 2 | 3) | null
+  /**
+   * @internal Ends the active pointer capture: `true` runs its `onCancel`, `false` only stops it.
+   * Null when nothing captures the pointer.
+   */
+  captureEnd?: ((cancel: boolean) => void) | null
+  /** @internal Counts capture attempts, so a part can tell whether its own attempt is in force. */
+  captureId?: number
   /**
    * @internal The component whose mouse handler is running, so a capture remembers which one
    * took the press.
@@ -246,6 +276,8 @@ interface Frame {
   generation: number
   /** @internal The components drawn this frame, by id. */
   seen: Set<string>
+  /** @internal The next suffix to try for the ids of the components drawn without one. */
+  suffixes: Map<string, number>
   /** @internal */
   trapDepth: number
   /** @internal The ids of the open traps, outermost first. */
@@ -314,6 +346,8 @@ function createFrame(
     copy: () => {},
     animate: () => {},
     captureKey: null,
+    captureEnd: null,
+    captureId: 0,
     pointerRoot: "",
     animating: false,
     pointer: { x: -1, y: -1 },
@@ -331,6 +365,7 @@ function createFrame(
     serial: serials++,
     generation: 0,
     seen: new Set(),
+    suffixes: new Map(),
     trapDepth: 0,
     trapIds: [],
     layers: [],
@@ -678,6 +713,8 @@ export {
   type Align,
   center,
   createFrame,
+  type Cursor,
+  type CursorShape,
   type Focusable,
   type FocusDetails,
   type Frame,

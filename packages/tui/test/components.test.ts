@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  clusterAt,
+  clusterEnd,
   createTestApp,
   createTextEditing,
   createTypeahead,
@@ -167,6 +169,47 @@ test("a listbox reads a middle value changed in place on the next arrow", () => 
   app.settle()
   app.press("down")
   assert.equal(highlighted, "changed")
+})
+
+test("a listbox keeps its hint as items move, and when its owner refuses the keys", () => {
+  let reads = 0
+  const items = Array.from({ length: 2000 }, (_, index) => ({
+    get value() {
+      reads++
+      return `item-${index}`
+    },
+    label: `Item ${index}`,
+  }))
+  let chosen = "item-1000"
+  let state: { highlightIndex: number } | undefined
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Listbox.Root(frame, { items, highlighted: chosen }, (root) => {
+        state = root.state
+        Listbox.Content(root, frame.rect)
+      }),
+  })
+  assert.deepEqual(app.screen(), [" Item 998", " Item 999", " Item 1000"])
+  reads = 0
+  app.frame.redraw()
+  app.settle()
+  assert.ok(reads < 50, "a draw off the hint reads the rows near it, not the list")
+  app.press("down")
+  assert.deepEqual(app.screen(), [" Item 998", " Item 999", " Item 1000"])
+  assert.equal(state?.highlightIndex, 1000, "a refused key leaves the hint on the highlight")
+  const moved = items[1000]!
+  items.splice(1000, 1)
+  items.unshift(moved)
+  app.frame.redraw()
+  app.settle()
+  assert.deepEqual(app.screen(), [" Item 1000", " Item 0", " Item 1"])
+  assert.equal(state?.highlightIndex, 0, "the hint follows the item a reorder moved")
+  chosen = "item-0"
+  app.frame.redraw()
+  app.settle()
+  assert.equal(state?.highlightIndex, 1, "the hint follows the item the owner picks")
 })
 
 test("a listbox reads loop from the current props", () => {
@@ -552,6 +595,79 @@ test("text editing moves by word and deletes by word", () => {
   assert.equal(edit({ ...state, cursor: 4 }, key("char", "k", { ctrl: true }))?.value, "one ")
   assert.equal(edit({ value: "a👍🏽", cursor: 5 }, key("backspace"))?.value, "a", "a whole emoji")
   assert.equal(edit({ value: "", cursor: 0 }, key("backspace")), null)
+})
+
+const wordChar = (char: string) =>
+  char !== "" && !/\s/.test(char) && !/[.,;:!?'"()[\]{}<>/\\|`~@#$%^&*+=-]/.test(char)
+
+/** The word move as a cluster-by-cluster walk back from the cursor, the slow way it reads. */
+function slowWordBefore(text: string, index: number) {
+  const previous = (from: number) => {
+    let at = 0
+    let before = 0
+    while (at < from && at < text.length) {
+      before = at
+      at = clusterEnd(clusterAt(text, at))
+    }
+    return before
+  }
+  let at = index
+  while (at > 0 && !wordChar(text[previous(at)] ?? "")) {
+    at = previous(at)
+  }
+  while (at > 0 && wordChar(text[previous(at)] ?? "")) {
+    at = previous(at)
+  }
+  return at
+}
+
+test("a word move lands where a walk back over the clusters lands, at every cursor", () => {
+  const { edit } = createTextEditing()
+  const lines = [
+    "one two  three",
+    "  leading, and trailing ...  ",
+    "snake_case and kebab-case, url https://example.com/a?b=c#d!",
+    "a👍🏽b 🇺🇸 👍🏽👨‍👩‍👧 e\u0301x 1️⃣key",
+    "word\u00a0nbsp\u00a0here",
+    "((((( )))))....;;;;",
+  ]
+  for (const value of lines) {
+    for (let cursor = 0; cursor <= value.length; cursor++) {
+      const at = slowWordBefore(value, cursor)
+      const where = `cursor ${cursor} of ${JSON.stringify(value)}`
+      assert.equal(edit({ value, cursor }, key("left", "", { alt: true }))?.cursor, at, where)
+      assert.equal(edit({ value, cursor }, key("left", "", { ctrl: true }))?.cursor, at, where)
+      assert.equal(edit({ value, cursor }, key("char", "b", { alt: true }))?.cursor, at, where)
+      const back = edit({ value, cursor }, key("backspace", "", { alt: true }))
+      if (at === cursor) {
+        assert.equal(back, null, where)
+      } else {
+        assert.equal(back?.value, value.slice(0, at) + value.slice(cursor), where)
+      }
+      const wiped = edit({ value, cursor }, key("char", "w", { ctrl: true }))
+      if (at === cursor) {
+        assert.equal(wiped, null, where)
+      } else {
+        assert.equal(wiped?.value, value.slice(0, at) + value.slice(cursor), where)
+      }
+    }
+  }
+})
+
+test("a word move over a long token lands at its start", () => {
+  const { edit } = createTextEditing()
+  const token = "x".repeat(32_000)
+  const value = `keep ${token}`
+  assert.equal(edit({ value, cursor: value.length }, key("left", "", { alt: true }))?.cursor, 5)
+  assert.equal(
+    edit({ value, cursor: value.length }, key("char", "b", { alt: true }))?.cursor,
+    5,
+    "the whole token is one word, however long",
+  )
+  assert.equal(
+    edit({ value, cursor: value.length }, key("backspace", "", { alt: true }))?.value,
+    "keep ",
+  )
 })
 
 test("typeahead matches labels whatever the case of the keys", () => {
