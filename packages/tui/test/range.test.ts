@@ -180,6 +180,29 @@ test("a gap next to an off-grid neighbor stops on the grid in both directions", 
   assert.deepEqual(right.values, [6, 7.9999999999])
 })
 
+test("a gap on fractional thirds holds without drifting a step", () => {
+  const step = 1 / 3
+  const top = snapToStep(5 / 3, 0, 10, step)
+  const lower = harness([1, top], { step, gap: 2, max: 10 })
+  lower.range.keys(key("end"), 0)
+  assert.deepEqual(lower.values, [1, top])
+  const upper = harness([1, top], { step, gap: 2, max: 10 })
+  upper.range.keys(key("home"), 1)
+  assert.deepEqual(upper.values, [1, top])
+})
+
+test("a gap on fractional sevenths holds without drifting a step", () => {
+  const step = 1 / 7
+  const bottom = snapToStep(2 / 7, 0, 1, step)
+  const top = snapToStep(5 / 7, 0, 1, step)
+  const lower = harness([bottom, top], { step, gap: 3, max: 1 })
+  lower.range.keys(key("end"), 0)
+  assert.deepEqual(lower.values, [bottom, top])
+  const upper = harness([bottom, top], { step, gap: 3, max: 1 })
+  upper.range.keys(key("home"), 1)
+  assert.deepEqual(upper.values, [bottom, top])
+})
+
 test("a vertical range puts the maximum at the top in both directions", () => {
   const axis = createRange({
     min: () => 0,

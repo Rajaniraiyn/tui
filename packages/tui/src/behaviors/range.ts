@@ -119,20 +119,27 @@ function snapToGrid(value: number, low: number, high: number, size: number, prec
 }
 
 /** The nearest grid point at or above `value` when `up`, at or below it otherwise. */
-function gridEdge(low: number, size: number, value: number, precision: number, up: boolean) {
+function gridEdge(
+  low: number,
+  size: number,
+  value: number,
+  precision: number,
+  up: boolean,
+  slack = 0,
+) {
   const steps = stepsFrom(low, size, value)
   if (!Number.isFinite(steps)) {
     return value
   }
   const count = up ? Math.ceil(steps - 1e-9) : Math.floor(steps + 1e-9)
   let candidate = round(atStep(low, size, count), precision)
-  if (up && candidate < value) {
+  if (up && candidate + slack < value) {
     const next = round(atStep(low, size, count + 1), precision)
     if (next > candidate) {
       candidate = next
     }
   }
-  if (!up && candidate > value) {
+  if (!up && candidate - slack > value) {
     const next = round(atStep(low, size, count - 1), precision)
     if (next < candidate) {
       candidate = next
@@ -336,8 +343,20 @@ function createRange(options: RangeOptions) {
     const following = hasNext ? (all[index + 1] ?? high) : high
     const lower = hasPrev && gapSize > 0 ? denoise(previous, gapSize, precision) : previous
     const upper = hasNext && gapSize > 0 ? denoise(following, -gapSize, precision) : following
-    let first = Math.max(gridEdge(low, size, lower, precision, true), lower)
-    let last = Math.min(gridEdge(low, size, upper, precision, false), upper)
+    const lowerSlack =
+      hasPrev && gapSize > 0
+        ? 8 * Number.EPSILON * Math.max(Math.abs(low), Math.abs(previous), gapSize, Math.abs(lower))
+        : 0
+    const upperSlack =
+      hasNext && gapSize > 0
+        ? 8 *
+          Number.EPSILON *
+          Math.max(Math.abs(low), Math.abs(following), gapSize, Math.abs(upper))
+        : 0
+    const firstEdge = gridEdge(low, size, lower, precision, true, lowerSlack)
+    const lastEdge = gridEdge(low, size, upper, precision, false, upperSlack)
+    let first = firstEdge + lowerSlack < lower ? lower : Math.max(firstEdge, previous)
+    let last = lastEdge - upperSlack > upper ? upper : Math.min(lastEdge, following)
     // The bounds are allowed even when the step grid stops short of them.
     if (lower <= low) {
       first = low
