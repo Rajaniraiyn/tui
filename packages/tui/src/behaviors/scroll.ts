@@ -272,13 +272,17 @@ function createScrollState(options: ScrollOptions) {
    * when the drawn row asked for no other, vetoed when the offset's owner canceled it, requested
    * when a controlled owner took a row it hasn't passed back yet, and moved when the first row in
    * view changed. It asks whenever the drawn row or the stored offset moves, since `stickToEnd`
-   * draws the end row without storing it.
+   * draws the end row without storing it; `sync` false leaves a stale offset alone when the drawn
+   * row asked for no other.
    */
-  function moveTo(offset: number, key: Key | null, reason: string) {
+  function moveTo(offset: number, key: Key | null, reason: string, sync = true) {
     const before = current()
     const total = options.total()
     const limit = limitOf(total)
     const next = Math.max(0, Math.min(limit, offset))
+    if (!sync && next === before) {
+      return SCROLL_IGNORED
+    }
     const stored = options.offset.get()
     let asked = false
     if (next !== before || next !== stored) {
@@ -316,6 +320,12 @@ function createScrollState(options: ScrollOptions) {
     reason = key === null ? "imperative" : "keyboard",
   ) {
     outcome = moveTo(offset, key, reason)
+    return outcome === SCROLL_MOVED
+  }
+
+  /** Moves for a key or wheel input, leaving a stale offset alone when the drawn row is asked for. */
+  function inputTo(offset: number, key: Key, reason: string) {
+    outcome = moveTo(offset, key, reason, false)
     return outcome === SCROLL_MOVED
   }
 
@@ -369,7 +379,7 @@ function createScrollState(options: ScrollOptions) {
       /** What a key does to the view: arrows by a row, page keys by a page, End to the end. */
       keys(key: Key) {
         const next = scrollByKey(current(), key, rows, options.total())
-        return next === null ? ignored() : scrollTo(next, key, "keyboard")
+        return next === null ? ignored() : inputTo(next, key, "keyboard")
       },
       /**
        * What a wheel report does: `wheelRows` rows, or one row as an arrow when `wheelAsArrows`
@@ -381,10 +391,10 @@ function createScrollState(options: ScrollOptions) {
           return ignored()
         }
         if (options.wheelAsArrows?.() === true) {
-          return scrollTo(current() + ticks, key, "wheel")
+          return inputTo(current() + ticks, key, "wheel")
         }
         const step = options.wheelRows ? options.wheelRows() : fallbackStep
-        return scrollTo(wheelOffset(current(), ticks, rows, options.total(), step), key, "wheel")
+        return inputTo(wheelOffset(current(), ticks, rows, options.total(), step), key, "wheel")
       },
       /**
        * The scrollbar thumb in viewport rows, or null when the content fits. The returned object

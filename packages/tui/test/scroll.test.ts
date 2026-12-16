@@ -355,7 +355,7 @@ test("an attempt reports ignored, vetoed, requested or moved", () => {
   )
 })
 
-test("a request for the drawn row takes nothing, even at a stale offset", () => {
+test("boundary input at a sticky end leaves a stale offset alone", () => {
   const owner = owned(8, false)
   const scroll = createScrollState({
     total: () => 20,
@@ -368,17 +368,20 @@ test("a request for the drawn row takes nothing, even at a stale offset", () => 
   assert.equal(scroll.lastOutcome(), SCROLL_IGNORED, "no row is below the drawn one")
   assert.equal(scroll.view.wheel(wheel("scroll-down"), 3), false)
   assert.equal(scroll.lastOutcome(), SCROLL_IGNORED, "so the wheel goes on")
-  assert.deepEqual(
-    owner.changes,
-    [
-      { next: 15, reason: "keyboard" },
-      { next: 15, reason: "wheel" },
-    ],
-    "the row drawn is the row asked for",
-  )
+  assert.deepEqual(owner.changes, [], "boundary input writes nothing")
   assert.equal(scroll.view.keys(key("home")), false)
   assert.equal(scroll.lastOutcome(), SCROLL_REQUESTED, "Home asks for a row above")
   assert.equal(scroll.view.offset(), 15, "the drawn row waits for its owner")
+  assert.deepEqual(owner.changes, [{ next: 0, reason: "keyboard" }])
+  assert.equal(scroll.view.scrollToEnd(), false, "the drawn row doesn't move")
+  assert.deepEqual(
+    owner.changes,
+    [
+      { next: 0, reason: "keyboard" },
+      { next: 15, reason: "imperative" },
+    ],
+    "an explicit request syncs the stale offset",
+  )
 })
 
 test("a scroll area at its drawn end lets the wheel and the keys go on", () => {
@@ -416,11 +419,12 @@ test("a scroll area at its drawn end lets the wheel and the keys go on", () => {
   assert.equal(app.focused(), "inner/viewport")
   assert.deepEqual(plain(app.screen()).slice(0, 2), ["b", "c"], "the end of a stale offset")
   app.wheel(1, 1, "down")
-  assert.equal(inner, 1, "the inner view heard the wheel at its own end")
+  assert.equal(inner, 0, "the inner view left its stale offset alone")
   assert.equal(outer, 3, "and the wheel went on to the view around it")
   app.press("down")
   app.press("end")
   assert.deepEqual(heard, ["down", "end"], "no row is below the drawn one")
+  assert.equal(inner, 0, "and the keys left the stale offset alone")
   app.press("home")
   assert.deepEqual(heard, ["down", "end"], "Home asked for a row above, so the view took it")
   assert.equal(inner, 0)
