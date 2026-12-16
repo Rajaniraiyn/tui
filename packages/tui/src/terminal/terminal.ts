@@ -1,5 +1,5 @@
 import { writeSync } from "node:fs"
-import { createKeyReader, type Key } from "./keys.ts"
+import { createKeyReader, type Key, type KeyReaderOptions } from "./keys.ts"
 
 /**
  * The stream an app reads keys from: stdin by default. A terminal stream sets raw mode; another
@@ -102,6 +102,11 @@ interface TerminalOptions {
    * Terminals with the kitty keyboard protocol send them; others send presses as before.
    */
   keyEvents?: boolean
+  /**
+   * How long the reader holds a partial escape sequence: `createKeyReader`'s `escapeDelay` for a
+   * lone Esc and `sequenceDelay` for an unfinished sequence.
+   */
+  keyDelays?: KeyReaderOptions
   /** @internal Runs synchronously as a signal ends the app, before the terminal is put back. */
   onSignalStart?: () => void
   /**
@@ -153,6 +158,8 @@ function pasteFramed() {
 // Shift+Enter and Escape arrive as keys of their own. A terminal without the protocol ignores it.
 const ENTER = "\x1b[?1049h\x1b[?2004h\x1b[>1u\x1b[H\x1b[2J"
 const LEAVE = "\x1b[0m\x1b[?25h\x1b[<u\x1b[?1007l\x1b[?2004l\x1b[?1049l"
+// The terminal's default cursor shape, for an app that set one: DECSCUSR 0.
+const CURSOR_DEFAULT = "\x1b[0 q"
 // Alternate scroll mode: in the alternate screen, the wheel arrives as Up/Down (and Left/Right)
 // arrow keys, so the focused part scrolls without the terminal selecting text. xterm, Ghostty and
 // iTerm2 honor it; kitty and WezTerm do it themselves, and Terminal.app has a profile setting.
@@ -259,7 +266,7 @@ type SignalName = "SIGHUP" | "SIGINT" | "SIGQUIT" | "SIGTERM"
 function bindTerminal(options: TerminalOptions) {
   const customInput = options.input
   const customOutput = options.output
-  const reader = createKeyReader()
+  const reader = createKeyReader(options.keyDelays)
   const inline = options.inline ?? false
   // The capture in force, which the app can change while it runs.
   let mouse = inline ? "off" : mouseMode(options.mouse)
@@ -780,6 +787,7 @@ type Terminal = ReturnType<typeof bindTerminal>
 export {
   base64,
   bindTerminal,
+  CURSOR_DEFAULT,
   LEAVE,
   MOUSE_OFF,
   type MouseOptions,

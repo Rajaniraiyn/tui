@@ -61,6 +61,7 @@ interface Piece {
 
 let HTML_RAW: RegExp | null = null
 let HTML_BLOCK: RegExp | null = null
+const MAX_INLINE_DEPTH = 32
 // Deeper quotes and list items are laid out as text: hostile input must not exhaust the stack.
 const MAX_NESTING = 16
 
@@ -239,6 +240,18 @@ interface ScanTable {
   tagEnd: Int32Array
   /** The next `-->` at or after each index, or -1. */
   comment: Int32Array
+}
+
+/** The longest run of backticks at or after each index, so a fence that closes nowhere is skipped. */
+function fencesFrom(source: string) {
+  const widest = new Int32Array(source.length + 1)
+  let run = 0
+  for (let at = source.length - 1; at >= 0; at--) {
+    run = source[at] === "`" ? run + 1 : 0
+    const next = widest[at + 1] ?? 0
+    widest[at] = run > next ? run : next
+  }
+  return widest
 }
 
 /** One pass over a source, so no `<` ever rescans the text after it. */
@@ -428,6 +441,26 @@ function unescaped(raw: string) {
   return raw.includes("\\") ? raw.replace(/\\([!-/:-@[-`{-~])/g, "$1") : raw
 }
 
+/**
+ * `raw` without a title quoted at its end, which an address whose parentheses don't balance can
+ * carry after its whitespace. Scanned back from the end, so a run of whitespace costs its own
+ * length once instead of once per position in it.
+ */
+function untitled(raw: string) {
+  if (!raw.endsWith('"')) {
+    return raw
+  }
+  const open = raw.lastIndexOf('"', raw.length - 2)
+  if (open < 1) {
+    return raw
+  }
+  let cut = open
+  while (cut > 0 && /\s/.test(raw[cut - 1] ?? "")) {
+    cut--
+  }
+  return cut < open ? raw.slice(0, cut) : raw
+}
+
 /** Whether a backslash at `floor` or later escapes the character at `at`. */
 function escapedAt(source: string, at: number, floor: number) {
   let slashes = 0
@@ -442,9 +475,10 @@ function escapedAt(source: string, at: number, floor: number) {
 /**
  * The index of the `)` that ends a link whose title starts at the whitespace at `at`, or -1.
  * A quoted title stops at its quote, so parentheses in it don't nest, and a quote that runs
- * past `MAX_TITLE` characters isn't a title.
+ * past `MAX_TITLE` characters isn't a title. The search for each closer is cached on `ahead`,
+ * so `source` is scanned at most once per closer however many openers carry a title.
  */
-function titleEndAt(source: string, at: number) {
+function titleEndAt(source: string, at: number, ahead: Ahead) {
   let open = at
   while (isLineSpace(source[open] ?? "")) {
     open++
@@ -453,10 +487,14 @@ function titleEndAt(source: string, at: number) {
   if (kind !== '"' && kind !== "'" && kind !== "(") {
     return -1
   }
-  const close = kind === "(" ? ")" : kind
+  const spot = titleSpot(ahead, kind)
   const limit = open + MAX_TITLE
-  let end = source.indexOf(close, open + 1)
-  while (end >= 0 && end < limit) {
+  let from = open + 1
+  while (from < limit) {
+    const end = spotAt(spot, source, from)
+    if (end < 0 || end >= limit) {
+      return -1
+    }
     if (!escapedAt(source, end, open)) {
       let after = end + 1
       while (isLineSpace(source[after] ?? "")) {
@@ -464,7 +502,7 @@ function titleEndAt(source: string, at: number) {
       }
       return source[after] === ")" ? after : -1
     }
-    end = source.indexOf(close, end + 1)
+    from = end + 1
   }
   return -1
 }
@@ -501,9 +539,19 @@ function angleCloseAt(source: string, start: number) {
  * A link's address from `start`: balanced parentheses nest, an escaped punctuation character is
  * literal, and a title after whitespace is dropped. An address whose parentheses don't balance
  * ends at the first `)`. An address in `<...>` loses its brackets when only a title or nothing
- * follows its `>`; its parentheses are text.
+ * follows its `>`; its parentheses are text. An address with no `)` at or after it ends nothing,
+ * so it stops there.
  */
-function addressAt(source: string, start: number, hasClose: boolean) {
+function addressAt(source: string, start: number, ahead: Ahead) {
+  if (start === ahead.failedAddress) {
+    return null
+  }
+  ahead.paren ??= spotOf(")")
+  const paren = spotAt(ahead.paren, source, start)
+  if (paren < 0) {
+    ahead.failedAddress = start
+    return null
+  }
   if (source[start] === "<") {
     const close = angleCloseAt(source, start)
     if (close >= 0) {
@@ -513,7 +561,7 @@ function addressAt(source: string, start: number, hasClose: boolean) {
       }
       let end = source[after] === ")" ? after : -1
       if (end < 0 && after > close + 1) {
-        end = titleEndAt(source, close + 1)
+        end = titleEndAt(source, close + 1, ahead)
       }
       if (end >= 0) {
         return { url: unescaped(source.slice(start + 1, close).trim()), end }
@@ -546,7 +594,7 @@ function addressAt(source: string, start: number, hasClose: boolean) {
     }
     // A title opens at the start of a run of whitespace outside the address's parentheses.
     if (depth === 0 && isLineSpace(char) && (at === start || !isLineSpace(source[at - 1] ?? ""))) {
-      const titled = titleEndAt(source, at)
+      const titled = titleEndAt(source, at, ahead)
       if (titled >= 0) {
         title = at
         end = titled
@@ -556,28 +604,107 @@ function addressAt(source: string, start: number, hasClose: boolean) {
   }
   let value: string
   if (end < 0) {
-    end = hasClose ? source.indexOf(")", start) : -1
-    if (end < 0) {
-      return null
-    }
-    value = source
-      .slice(start, end)
-      .trim()
-      .replace(/\s+"[^"]*"$/, "")
+    end = paren
+    value = untitled(source.slice(start, end).trim())
   } else {
     value = source.slice(start, title < 0 ? end : title).trim()
   }
   return { url: unescaped(value), end }
 }
 
-/** A link at `open`, a `[`: its text, its address, and the index of the `)` that ends it. */
-function linkAt(source: string, open: number, hasClose: boolean) {
-  // The text runs to the first `]`, and only a `(` right after it makes the link.
-  const label = source.indexOf("]", open + 1)
-  if (label < 0 || source[label + 1] !== "(") {
+/**
+ * A search for one character, remembered between calls: no `char` lies in `[from, at)`, and `at`
+ * is the first one at or after `from`, or the end of the text when it has none.
+ */
+interface Spot {
+  char: string
+  from: number
+  at: number
+}
+
+/**
+ * The searches the openers of one text share: the `]` that ends a label, the `)` that ends an
+ * address, the two quotes a title can close with, and the address that found no link. A text
+ * with no address behind its brackets never makes the searches for them.
+ */
+interface Ahead {
+  label: Spot
+  paren: Spot | null
+  quote: Spot | null
+  apostrophe: Spot | null
+  failedAddress: number
+}
+
+/** A fresh search for `char`, which has read nothing yet. */
+function spotOf(char: string) {
+  return { char, from: -1, at: -1 }
+}
+
+/** Fresh searches for the openers of a text, the labels' one already made. */
+function aheads() {
+  const ahead: Ahead = {
+    label: spotOf("]"),
+    paren: null,
+    quote: null,
+    apostrophe: null,
+    failedAddress: -1,
+  }
+  return ahead
+}
+
+/** The search for the closer of a title that opens with `kind`, made the first time it's asked. */
+function titleSpot(ahead: Ahead, kind: string) {
+  if (kind === "(") {
+    ahead.paren ??= spotOf(")")
+    return ahead.paren
+  }
+  if (kind === '"') {
+    ahead.quote ??= spotOf('"')
+    return ahead.quote
+  }
+  ahead.apostrophe ??= spotOf("'")
+  return ahead.apostrophe
+}
+
+/**
+ * The first `spot.char` at or after `at`, or -1. A place the window covers is answered at once,
+ * and one before it only reads the text in between, so the text is searched once in all however
+ * many openers ask.
+ */
+function spotAt(spot: Spot, source: string, at: number) {
+  if (spot.from >= 0 && at >= spot.from && at <= spot.at) {
+    return spot.at < source.length ? spot.at : -1
+  }
+  if (spot.from >= 0 && at < spot.from) {
+    const floor = spot.from
+    let found = at
+    while (found < floor && source[found] !== spot.char) {
+      found++
+    }
+    spot.from = at
+    if (found < floor) {
+      spot.at = found
+    }
+    return spot.at < source.length ? spot.at : -1
+  }
+  spot.from = at
+  spot.at = source.indexOf(spot.char, at)
+  if (spot.at >= 0) {
+    return spot.at
+  }
+  spot.at = source.length
+  return -1
+}
+
+/**
+ * A link at `open`, a `[`, whose text runs to the `]` at `label`: its text, its address, and the
+ * index of the `)` that ends it. Only a `(` right after that `]` makes the link.
+ */
+function linkAt(source: string, open: number, label: number, ahead: Ahead) {
+  if (source[label + 1] !== "(") {
     return null
   }
-  const address = addressAt(source, label + 2, hasClose)
+  const address = addressAt(source, label + 2, ahead)
   return address
     ? { text: source.slice(open + 1, label), url: address.url, end: address.end }
     : null
@@ -587,7 +714,7 @@ function linkAt(source: string, open: number, hasClose: boolean) {
  * Draws a link or image: its text links to the address, and the address follows in muted text.
  * With no text, the address is the linked text. A `#fragment` has no target.
  */
-function emitLink(link: LinkParts, flags: number, out: Piece[]) {
+function emitLink(link: LinkParts, flags: number, out: Piece[], depth: number) {
   const { text: label, url } = link
   const linked = url !== "" && !url.startsWith("#")
   if (label === "") {
@@ -599,7 +726,7 @@ function emitLink(link: LinkParts, flags: number, out: Piece[]) {
     return
   }
   const first = out.length
-  inline(label, flags | LINK, out)
+  inline(label, flags | LINK, out, depth + 1)
   if (!linked) {
     return
   }
@@ -617,12 +744,20 @@ function emitLink(link: LinkParts, flags: number, out: Piece[]) {
 /**
  * The inline parts of a paragraph: code spans, strong and emphasis with `*` or `_`, `~~`
  * strikethrough, links and autolinks, and backslash escapes. What doesn't close is text.
+ * Nesting is capped: deeper text shows as it is, so hostile input cannot exhaust the stack.
  */
-function inline(source: string, flags: number, out: Piece[]) {
-  const closers = closingNames(source)
-  const hasClose = source.includes(")")
+function inline(source: string, flags: number, out: Piece[], depth = 0) {
+  if (depth >= MAX_INLINE_DEPTH) {
+    if (source) {
+      out.push({ text: source, flags })
+    }
+    return
+  }
+  const ahead = aheads()
+  let closers: Set<string> | null = null
   let table: ScanTable | null = null
   let plain = ""
+  let fences: Int32Array | null = null
   const flush = () => {
     if (plain) {
       out.push({ text: plain, flags })
@@ -713,11 +848,25 @@ function inline(source: string, flags: number, out: Piece[]) {
       while (source[index + run] === "`") {
         run++
       }
-      const fence = "`".repeat(run)
-      const close = source.indexOf(fence, index + run)
+      const from = index + run
+      let close = -1
+      if (fences === null || (fences[from] ?? 0) >= run) {
+        let at = source.indexOf("`", from)
+        while (at >= 0) {
+          let length = 1
+          while (source[at + length] === "`") {
+            length++
+          }
+          if (length >= run) {
+            close = at
+            break
+          }
+          at = source.indexOf("`", at + length)
+        }
+      }
       if (close > 0) {
         flush()
-        let code = source.slice(index + run, close)
+        let code = source.slice(from, close)
         if (code.length > 2 && code.startsWith(" ") && code.endsWith(" ")) {
           code = code.slice(1, -1)
         }
@@ -725,7 +874,8 @@ function inline(source: string, flags: number, out: Piece[]) {
         index = close + run
         continue
       }
-      plain += fence
+      fences ??= fencesFrom(source)
+      plain += source.slice(index, from)
       index += run
       continue
     }
@@ -747,7 +897,7 @@ function inline(source: string, flags: number, out: Piece[]) {
           flush()
           const added =
             char === "~" ? STRIKE : run === 1 ? EMPHASIS : run === 2 ? STRONG : STRONG | EMPHASIS
-          inline(source.slice(index + run, close), flags | added, out)
+          inline(source.slice(index + run, close), flags | added, out, depth + 1)
           index = close + run
           continue
         }
@@ -757,10 +907,12 @@ function inline(source: string, flags: number, out: Piece[]) {
       continue
     }
     if (char === "[" || (char === "!" && source[index + 1] === "[")) {
-      const link = linkAt(source, char === "[" ? index : index + 1, hasClose)
+      const open = char === "[" ? index : index + 1
+      const label = spotAt(ahead.label, source, open + 1)
+      const link = label >= 0 ? linkAt(source, open, label, ahead) : null
       if (link) {
         flush()
-        emitLink(link, flags, out)
+        emitLink(link, flags, out, depth)
         index = link.end + 1
         continue
       }
@@ -793,6 +945,7 @@ function inline(source: string, flags: number, out: Piece[]) {
         const inner = source.slice(index + 1, end)
         if (isTag(inner)) {
           const name = tagName(inner)
+          closers ??= closingNames(source)
           if (name === "br" && !isClosingTag(inner)) {
             flush()
             out.push({ text: "\n", flags })
@@ -823,18 +976,20 @@ function inline(source: string, flags: number, out: Piece[]) {
 /** A paragraph's lines as one text: soft breaks are spaces, a hard break is a line of its own. */
 function paragraphs(lines: readonly string[]) {
   const parts: string[] = []
-  let current = ""
+  let current: string[] = []
   for (const line of lines) {
     const hard = line.endsWith("  ") || line.endsWith("\\")
     const content = line.trim().replace(/\\$/, "")
-    current = current ? `${current} ${content}` : content
+    if (current.length > 0 || content !== "") {
+      current.push(content)
+    }
     if (hard) {
-      parts.push(current)
-      current = ""
+      parts.push(current.join(" "))
+      current = []
     }
   }
-  if (current) {
-    parts.push(current)
+  if (current.length > 0) {
+    parts.push(current.join(" "))
   }
   return parts
 }
@@ -902,15 +1057,34 @@ function createMarkdown(
   const RULE = /^ {0,3}([-*_])(?:\s*\1){2,}\s*$/
   const QUOTE_LINE = /^ {0,3}> ?(.*)$/
   const ITEM = /^( {0,12})([-*+]|\d{1,9}[.)])(\s+(.*))?$/
-  const TABLE_DIVIDER = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/
+  const TABLE_DIVIDER = /^\s*(?:\|\s*)?:?-+:?(?:\s*\|\s*:?-+:?)*(?:\s*\|\s*|\s*)$/
   const BULLETS = ["•", "◦", "▪"]
 
   const ids: number[] = []
   const inputs: StyleInput[] = []
   const cache = new Map<string, Line[]>()
+  // The generation of the style tables the ids and the laid-out lines came from: tables that fill
+  // start over, and every id from before the start is a style of another table.
+  let styledGeneration = -1
+
+  /** Drops the ids and the laid-out lines, which are of the tables that were there before. */
+  function forgetStyles() {
+    styledGeneration = styles.generation()
+    ids.length = 0
+    inputs.length = 0
+    cache.clear()
+  }
+
+  /** Drops them when the style tables started over since they were read. */
+  function readStyles() {
+    if (styles.generation() !== styledGeneration) {
+      forgetStyles()
+    }
+  }
 
   /** A piece's style: its flags', and its link, clickable where the terminal can. */
   function styleOf(flags: number, url: string | undefined = undefined) {
+    readStyles()
     const known = ids[flags]
     if (known !== undefined) {
       return url ? styles.style(mergeStyles(inputs[flags] ?? {}, { link: url })) : known
@@ -1439,15 +1613,28 @@ function createMarkdown(
     return out
   }
 
+  /** One layout of `source`, `columns` wide. */
+  function layoutOf(source: string, columns: number) {
+    return blocks(source.replace(/\r\n?/g, "\n").split("\n"), Math.max(4, columns), 0)
+  }
+
   return {
     /** The rows `source` takes `columns` wide. Laid out once for each source and width. */
     lines: (source: string, columns: number) => {
+      readStyles()
       const key = `${columns}\n${source}`
       const known = cache.get(key)
       if (known) {
         return known
       }
-      const lines = blocks(source.replace(/\r\n?/g, "\n").split("\n"), Math.max(4, columns), 0)
+      const started = styles.generation()
+      let lines = layoutOf(source, columns)
+      // Text that fills the table while it is laid out holds ids from before the start for its
+      // first spans: laid out again, against the table that's there now, so no row mixes two.
+      if (styles.generation() !== started) {
+        forgetStyles()
+        lines = layoutOf(source, columns)
+      }
       // Old layouts go once there are many: after a resize, every message is laid out again.
       if (cache.size >= 2000) {
         cache.clear()

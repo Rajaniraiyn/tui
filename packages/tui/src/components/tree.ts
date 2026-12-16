@@ -1,17 +1,18 @@
 import { text } from "../app/frame.ts"
 import { mergeStyles, resting } from "../app/theme.ts"
-import { createNavigationState, navigationMove } from "../behaviors/list-navigation.ts"
-import { flattenTree, type TreeItem, type TreeRow } from "../behaviors/tree-collection.ts"
 import {
-  anchoredOffset,
-  type ScrollAnchor,
-  scrollIntoView,
-  wheelKey,
-  wheelOffset,
-  wheelSteps,
-} from "../behaviors/scroll.ts"
+  type ListKeyHooks,
+  type ListSource,
+  listKeys,
+  listResolved,
+  listSettle,
+  listWheel,
+} from "../behaviors/list.ts"
+import { createNavigationState, hintedIndex } from "../behaviors/list-navigation.ts"
+import { flattenTree, type TreeItem, type TreeRow } from "../behaviors/tree-collection.ts"
+import type { ScrollAnchor } from "../behaviors/scroll.ts"
 import type { ListKeysProps } from "../behaviors/list-keys.ts"
-import { createTypeaheadState, typeaheadFind } from "../behaviors/typeahead.ts"
+import { createTypeaheadState } from "../behaviors/typeahead.ts"
 import type { StyleInput } from "../cells/style.ts"
 import {
   type ChangeDetails,
@@ -109,18 +110,21 @@ function createTree() {
       ),
       /** The first row in view. */
       offset: 0,
-      /** The number of rows drawn last, to anchor the view as they change. */
+      /** The row count when the first row was last derived. */
       shownTotal: -1,
-      /** The highlighted index drawn last: the view scrolls to it when it changes. */
-      shown: -1,
-      /** The height drawn last: a resize scrolls back to the highlight. */
+      /** The height settled last: a resize scrolls back to the highlight. */
       shownRows: -1,
-      /** Whether the next draw scrolls the highlight into view, even when it didn't move. */
+      /** The highlighted row's row at the last settle: the view scrolls to it when it changes. */
+      shownIndex: -1,
+      /** Whether the next settle scrolls the highlight into view, even when it didn't move. */
       reveal: false,
+      /**
+       * The index the highlight was found at last among the visible rows: each read checks that
+       * the row there is still the highlighted one.
+       */
+      highlightIndex: -1,
     }),
     api: (context, state) => {
-      const navigation = createNavigationState({ loop: context.props().loop ?? true })
-      const typeahead = createTypeaheadState()
       let cachedGeneration = -1
       let cachedItems: readonly TreeItem[] | undefined
       let cachedExpanded: readonly string[] | undefined
@@ -206,22 +210,78 @@ function createTree() {
         }
         return ""
       }
-      /**
-       * The highlighted row. When it's inside a folded branch, the branch's row; when it isn't
-       * in the tree, the first row.
-       */
-      function current() {
-        const chosen = state.highlighted.get()
-        if (chosen === "") {
-          return values()[0] ?? ""
-        }
-        if (row(chosen)) {
-          return chosen
-        }
-        return visibleAbove(chosen) || (values()[0] ?? "")
+      /** The highlighted row. When it's inside a folded branch, the branch's row. */
+      function resolve(value: string) {
+        return row(value) ? value : visibleAbove(value)
       }
-      function labelOf(value: string) {
-        return row(value)?.label ?? value
+      /**
+       * The visible rows as the list engine reads them. A node's value resolves to its branch's
+       * row while the branch is folded, so folding a branch over the highlight leaves it there.
+       */
+      const source: ListSource = {
+        values,
+        has: (value) => cachedByValue.has(value),
+        isDisabled: (value) => row(value)?.disabled === true,
+        labelOf: (value) => cachedByValue.get(value)?.label ?? value,
+        rowIndexOf: (value) => {
+          const index = hintedIndex(rows(), value, state.highlightIndex)
+          state.highlightIndex = index
+          return index
+        },
+        resolve,
+      }
+      /** The keys' navigation and the typeahead it reads typed letters with. */
+      const typed = createTypeaheadState()
+      const navigation = createNavigationState({ loop: () => context.props().loop ?? true })
+
+      const hooks: ListKeyHooks = {
+        onKey: branches,
+        onPick: (value, key) => {
+          select(value, key)
+          return true
+        },
+        onMove: (value, key) => {
+          state.highlighted.set(value, "list-navigation", key)
+          state.reveal = true
+          const at = current()
+          if (at) {
+            state.highlightIndex = hintedIndex(rows(), at, state.highlightIndex)
+          }
+        },
+      }
+      /** The row the keys are on: the highlighted row, or the first row when there is none. */
+      function current() {
+        const at = listResolved(source, state.highlighted)
+        return at || (values()[0] ?? "")
+      }
+      /** The first row in view for a height, settling the view as the rows and highlight change. */
+      function settle(viewportRows: number) {
+        return listSettle(state, source, current(), context.props().anchor ?? "top", viewportRows)
+      }
+      /** What a wheel report does: scrolls the view, or moves the highlight with `wheelAsArrows`. */
+      function wheel(key: Key, viewportRows: number, fallbackStep: number) {
+        return listWheel(
+          state,
+          source,
+          key,
+          viewportRows,
+          fallbackStep,
+          context.props().wheelAsArrows === true,
+          navigate,
+        )
+      }
+      /** What a key does in the tree, as `Content` does with it. True when it did something. */
+      function navigate(key: Key) {
+        return listKeys(
+          navigation,
+          context.props().typeahead === false ? null : typed,
+          source,
+          current(),
+          key,
+          context.props().spaceSelects !== false,
+          false,
+          hooks,
+        )
       }
       function isExpanded(value: string) {
         return state.expanded.get().includes(value)
@@ -235,8 +295,8 @@ function createTree() {
         const changed = state.expanded.set(next, reason, key)
         // Folding a branch over the highlighted row leaves the highlight on the branch.
         const at = state.highlighted.get()
-        if (!nextOpen && at !== "" && !row(at) && current() !== at) {
-          state.highlighted.set(current(), reason, key)
+        if (!nextOpen && at !== "" && !row(at)) {
+          state.highlighted.set(resolve(at) || (values()[0] ?? ""), reason, key)
         }
         return changed
       }
@@ -258,16 +318,20 @@ function createTree() {
       function toggle(value: string, key: Key | null = null) {
         return setExpanded(value, !isExpanded(value), key ? "item-press" : "imperative", key)
       }
-      function navigate(key: Key) {
-        const all = rows()
-        if (!all.length) {
+      /** Right expands a node or moves to its first child; Left collapses it or moves to its parent. */
+      function branches(key: Key, at: string) {
+        const right = key.name === "right"
+        if ((!right && key.name !== "left") || key.ctrl || key.alt) {
           return false
         }
-        const at = current()
-        const index = all.findIndex((candidate) => candidate.value === at)
-        if (key.name === "right" && !key.ctrl && !key.alt) {
-          const onRow = all[index]
-          if (!onRow?.hasChildren) {
+        const all = rows()
+        const index = hintedIndex(all, at, state.highlightIndex)
+        const onRow = all[index]
+        if (!onRow) {
+          return false
+        }
+        if (right) {
+          if (!onRow.hasChildren) {
             return false
           }
           if (!onRow.expanded) {
@@ -277,45 +341,17 @@ function createTree() {
           const child = all[index + 1]
           if (child && child.parent === onRow.value) {
             moveTo(child.value, "list-navigation", key)
+            state.highlightIndex = current() === child.value ? index + 1 : index
             return true
           }
           return false
         }
-        if (key.name === "left" && !key.ctrl && !key.alt) {
-          const onRow = all[index]
-          if (!onRow) {
-            return false
-          }
-          if (onRow.hasChildren && onRow.expanded) {
-            setExpanded(onRow.value, false, "list-navigation", key)
-            return true
-          }
-          if (onRow.parent) {
-            moveTo(onRow.parent, "list-navigation", key)
-            return true
-          }
-          return false
-        }
-        const moved = navigationMove(navigation, values(), at, key)
-        if (moved !== null) {
-          moveTo(moved, "list-navigation", key)
+        if (onRow.hasChildren && onRow.expanded) {
+          setExpanded(onRow.value, false, "list-navigation", key)
           return true
         }
-        if (context.props().typeahead !== false) {
-          const found = typeaheadFind(typeahead, values(), labelOf, at, key)
-          if (found !== null) {
-            moveTo(found, "list-navigation", key)
-            return true
-          }
-        }
-        const spaceSelects =
-          context.props().spaceSelects !== false &&
-          key.name === "char" &&
-          key.text === " " &&
-          !key.ctrl
-        const picks = key.name === "enter" || spaceSelects
-        if (picks && key.alone && at) {
-          select(at, key)
+        if (onRow.parent) {
+          moveTo(onRow.parent, "list-navigation", key)
           return true
         }
         return false
@@ -331,6 +367,12 @@ function createTree() {
         /** A node anywhere in the tree, or undefined. */
         node,
         current,
+        /** The first row in view, as `Content` last drew it. */
+        offset: () => state.offset,
+        /** Settles the view for a height and returns the first row in view. */
+        settle,
+        /** What a wheel report does: scrolls the view, or moves the highlight with `wheelAsArrows`. */
+        wheel,
         /** Whether a node is expanded. */
         isExpanded,
         /** Selects a node. */
@@ -343,7 +385,6 @@ function createTree() {
         collapse: (value: string) => close(value),
         /** Expands a collapsed node and collapses an expanded one. */
         toggle: (value: string, key: Key | null = null) => toggle(value, key),
-        /** What a key does in the tree, as `Content` does with it. True when it did something. */
         navigate,
       }
     },
@@ -466,7 +507,8 @@ function createTree() {
             return false
           }
           // A body that draws no Items keeps the old click on a row by its position.
-          const row = content.api.rows()[content.state.offset + mouse.y - content.rect.y]
+          const top = content.api.settle(content.rect.rows)
+          const row = content.api.rows()[top + mouse.y - content.rect.y]
           if (!row) {
             return false
           }
@@ -482,59 +524,13 @@ function createTree() {
           }
           return true
         },
-        wheel: (key, content) => {
-          if (content.props.wheelAsArrows) {
-            const arrow = wheelKey(key)
-            return arrow ? content.api.navigate(arrow) : false
-          }
-          const ticks = wheelSteps(key)
-          if (ticks === 0 || content.rect.rows === 0) {
-            return false
-          }
-          const all = content.api.rows()
-          const next = wheelOffset(
-            content.state.offset,
-            ticks,
-            content.rect.rows,
-            all.length,
-            content.frame.wheelRows,
-          )
-          if (next === content.state.offset) {
-            return false
-          }
-          content.state.offset = next
-          return true
-        },
+        wheel: (key, content) => content.api.wheel(key, content.rect.rows, content.frame.wheelRows),
         draw: (content) => {
           const all = content.api.rows()
-          const at = content.api.current()
-          const index = Math.max(
-            0,
-            all.findIndex((row) => row.value === at),
-          )
           const { x, y, columns, rows } = content.rect
-          // Content changes keep the row the anchor names; the view still follows the highlight
-          // when the highlight moves, not when the wheel moved the view away from it.
-          let offset = anchoredOffset(
-            content.state.offset,
-            content.state.shownTotal,
-            all.length,
-            rows,
-            content.props.anchor ?? "top",
-          )
-          content.state.shownTotal = all.length
-          offset = Math.min(offset, Math.max(0, all.length - rows))
-          if (
-            content.state.reveal ||
-            index !== content.state.shown ||
-            rows !== content.state.shownRows
-          ) {
-            offset = scrollIntoView(offset, index, rows, all.length)
-            content.state.reveal = false
-            content.state.shown = index
-            content.state.shownRows = rows
-          }
-          content.state.offset = offset
+          // The list engine settles the first row in view: it keeps the row the anchor names as
+          // the rows change, and follows the highlight when the highlight moves.
+          const offset = content.api.settle(rows)
           for (let row = 0; row < rows && offset + row < all.length; row++) {
             Item(content, { x, y: y + row, columns, rows: 1 }, null, all[offset + row])
           }

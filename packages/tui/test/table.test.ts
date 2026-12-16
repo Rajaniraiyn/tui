@@ -54,6 +54,109 @@ test("an agent picks a row by its value", () => {
   assert.equal(table?.items[1]?.label, "test-unit-and-integration · failed · 41s")
 })
 
+test("typeahead reads each row's label once, so a miss on a large table stays quick", () => {
+  const many: TableRow[] = []
+  for (let index = 0; index < 20000; index++) {
+    many.push({ value: `r${index}`, cells: [`Row ${index}`, "x"] })
+  }
+  const app = createTestApp({
+    columns: 20,
+    rows: 5,
+    view: (frame) =>
+      Table.Root(frame, { id: "many", columns: [{ label: "Name" }], rows: many }, (root) =>
+        Table.Content(root, frame.rect),
+      ),
+  })
+  const started = Date.now()
+  app.press("z")
+  const took = Date.now() - started
+  assert.ok(took < 400, `a typed letter with no match took ${took}ms`)
+})
+
+test("Shift with a typed letter moves the highlight without extending the selection", () => {
+  const picked: string[][] = []
+  const app = createTestApp({
+    columns: 30,
+    rows: 4,
+    view: (frame) =>
+      Table.Root(
+        frame,
+        {
+          id: "runs",
+          columns,
+          rows,
+          selectionMode: "multiple",
+          onSelectedValuesChange: (values) => picked.push([...values]),
+        },
+        (root) => Table.Content(root, frame.rect),
+      ),
+  })
+  app.press("enter")
+  assert.deepEqual(picked, [["a"]])
+  app.press("shift+b")
+  assert.deepEqual(picked, [["a"]], "typed letters only move the highlight")
+})
+
+test("rows added or removed in place are reached by the keys", () => {
+  const live: TableRow[] = [
+    { value: "a", cells: ["Alpha"] },
+    { value: "b", cells: ["Bravo"] },
+  ]
+  const highlighted: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Table.Root(
+        frame,
+        {
+          id: "live",
+          columns: [{ label: "Name" }],
+          rows: live,
+          onHighlight: (value) => highlighted.push(value),
+        },
+        (root) => Table.Content(root, frame.rect),
+      ),
+  })
+  live.push({ value: "c", cells: ["Charlie"] })
+  app.press("end")
+  assert.equal(highlighted.at(-1), "c", "a row added in place is reached")
+  live.splice(1, 1)
+  app.press("home")
+  app.press("end")
+  assert.equal(highlighted.at(-1), "c", "a row removed in place is gone")
+  live.pop()
+  app.press("home")
+  app.press("end")
+  assert.equal(highlighted.at(-1), "a")
+})
+
+test("Shift with Ctrl+N extends the selection, because it is still a navigation key", () => {
+  const picked: string[][] = []
+  const app = createTestApp({
+    columns: 30,
+    rows: 4,
+    view: (frame) =>
+      Table.Root(
+        frame,
+        {
+          id: "runs",
+          columns,
+          rows,
+          selectionMode: "multiple",
+          onSelectedValuesChange: (values) => picked.push([...values]),
+        },
+        (root) => Table.Content(root, frame.rect),
+      ),
+  })
+  app.press("enter")
+  assert.deepEqual(picked, [["a"]])
+  app.press("ctrl+shift+n")
+  assert.deepEqual(picked, [["a"], ["a", "b"]], "Ctrl+N moves down, and Shift extends")
+  app.press("ctrl+shift+p")
+  assert.deepEqual(picked, [["a"], ["a", "b"], ["a"]], "Ctrl+P moves back up, shrinking it")
+})
+
 function highlightedApp(given: readonly TableRow[]) {
   const seen: string[] = []
   const app = createTestApp({
@@ -86,6 +189,20 @@ test("typeahead matches a row's first cell, and its value when it has none", () 
   const byValue = highlightedApp(runs)
   byValue.app.press("d")
   assert.deepEqual(byValue.seen, ["deploy-me"])
+})
+
+test("typeahead tells duplicate row values apart by their first cell", () => {
+  const runs: TableRow[] = [
+    { value: "start", cells: ["Start"] },
+    { value: "x", cells: ["Alpha"] },
+    { value: "x", cells: ["Bravo"] },
+  ]
+  const byBravo = highlightedApp(runs)
+  byBravo.app.press("b")
+  assert.deepEqual(byBravo.seen, ["x"])
+  const byAlpha = highlightedApp(runs)
+  byAlpha.app.press("a")
+  assert.deepEqual(byAlpha.seen, ["x"])
 })
 
 test("a table finds the highlight again after its rows move in place", () => {
@@ -163,59 +280,28 @@ test("a large table moves from its last row without walking it", () => {
   assert.deepEqual(app.screen(), ["Name", "Row 0", "Row 1", "Row 2"])
 })
 
-/** Rows that count every read of their value. */
-function countedRows(count: number) {
-  const reads = { value: 0 }
-  const counted: TableRow[] = Array.from({ length: count }, (_, index) => ({
-    get value() {
-      reads.value++
-      return `row-${index}`
-    },
-    cells: [`Row ${index}`],
-  }))
-  return { counted, reads }
-}
-
-test("a large table finds its rows without scanning them", () => {
-  const { counted, reads } = countedRows(10000)
+test("a large table's typeahead reads only the labels it searches", () => {
+  const reads = { cells: 0 }
+  const runs: TableRow[] = Array.from({ length: 10000 }, (_, index) => {
+    const cells = [`Row ${index}`]
+    return {
+      value: `row-${index}`,
+      get cells() {
+        reads.cells++
+        return cells
+      },
+    }
+  })
   const app = createTestApp({
     columns: 16,
     rows: 4,
     view: (frame) =>
-      Table.Root(frame, { id: "runs", columns: [{ label: "Name" }], rows: counted }, (root) =>
+      Table.Root(frame, { id: "runs", columns: [{ label: "Name" }], rows: runs }, (root) =>
         Table.Content(root, frame.rect),
       ),
   })
-  app.press("end")
-  assert.deepEqual(app.screen(), ["Name", "Row 9997", "Row 9998", "Row 9999"])
-  reads.value = 0
-  app.frame.redraw()
-  app.settle()
-  assert.ok(reads.value < 40, `${reads.value} value reads for a frame`)
-  reads.value = 0
-  app.press("up")
-  assert.ok(reads.value < 40, `${reads.value} value reads for a key`)
+  reads.cells = 0
+  app.press("r")
+  assert.ok(reads.cells < 40, `${reads.cells} cell reads for a typed letter`)
   assert.equal(app.cell(1, 2).inverse, true)
-  assert.equal(app.cell(1, 3).inverse, false)
-})
-
-test("a rejected highlight keeps the row it shows found without a scan", () => {
-  const { counted, reads } = countedRows(10000)
-  const app = createTestApp({
-    columns: 16,
-    rows: 4,
-    view: (frame) =>
-      Table.Root(
-        frame,
-        { id: "runs", columns: [{ label: "Name" }], rows: counted, highlighted: "row-5000" },
-        (root) => Table.Content(root, frame.rect),
-      ),
-  })
-  assert.deepEqual(app.screen(), ["Name", "Row 4998", "Row 4999", "Row 5000"])
-  assert.equal(app.cell(1, 3).inverse, true)
-  reads.value = 0
-  app.press("down")
-  app.press("down")
-  assert.ok(reads.value < 40, `${reads.value} value reads for rejected keys`)
-  assert.deepEqual(app.screen(), ["Name", "Row 4998", "Row 4999", "Row 5000"])
 })

@@ -2,6 +2,7 @@ import { matchesShortcut, type Key } from "../terminal/keys.ts"
 import {
   breaksBetweenCodes,
   clusterAt,
+  clusterBoundary,
   clusterEnd,
   clusterWidth,
   isBreakingSpaceCode,
@@ -50,25 +51,36 @@ function wordAfter(text: string, index: number) {
   return at
 }
 
+// One walk of the clusters up to the cursor: the word before it, in time linear in the line.
 function wordBefore(text: string, index: number) {
-  let at = index
-  while (at > 0 && !isWordChar(text[before(text, at)] ?? "")) {
-    at = before(text, at)
+  let at = 0
+  let start = 0
+  let ended = 0
+  let word = false
+  while (at < index && at < text.length) {
+    const next = isWordChar(text[at] ?? "")
+    if (next && !word) {
+      start = at
+    } else if (!next && word) {
+      ended = start
+    }
+    word = next
+    at = clusterEnd(clusterAt(text, at))
   }
-  while (at > 0 && isWordChar(text[before(text, at)] ?? "")) {
-    at = before(text, at)
-  }
-  return at
+  return word ? start : ended
 }
 
 function editText(state: TextEditingState, key: Key) {
   const { value } = state
   const cursor = Math.max(0, Math.min(value.length, state.cursor))
-  const replace = (start: number, end: number, text: string, reason: TextEditReason) => ({
-    value: value.slice(0, start) + text + value.slice(end),
-    cursor: start + text.length,
-    reason,
-  })
+  const replace = (start: number, end: number, text: string, reason: TextEditReason) => {
+    const edited = value.slice(0, start) + text + value.slice(end)
+    return {
+      value: edited,
+      cursor: clusterBoundary(edited, start + text.length),
+      reason,
+    }
+  }
   const move = (to: number) => ({ value, cursor: to, reason: "cursor" as TextEditReason })
   const ctrl = (letter: string) =>
     key.ctrl && !key.alt && key.name === "char" && key.text === letter
@@ -295,12 +307,15 @@ function createMultilineEditing() {
         reason: "cursor" as TextEditReason,
       }
     }
-    const replace = (start: number, end: number, text: string, why: TextEditReason) => ({
-      value: value.slice(0, start) + text + value.slice(end),
-      cursor: start + text.length,
-      goal: -1,
-      reason: why,
-    })
+    const replace = (start: number, end: number, text: string, why: TextEditReason) => {
+      const edited = value.slice(0, start) + text + value.slice(end)
+      return {
+        value: edited,
+        cursor: clusterBoundary(edited, start + text.length),
+        goal: -1,
+        reason: why,
+      }
+    }
     const move = (to: number) => ({
       value,
       cursor: to,
