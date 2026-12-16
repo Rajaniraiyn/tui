@@ -291,10 +291,11 @@ test("createSelection treats an owner's edit of the values it was handed as exte
 
 test("createSelection notices in-place additions made to selected inside set", () => {
   const { owner, selection } = controlled(["a", "b", "c", "d", "e"])
-  owner.selected = ["a"]
+  const held = ["a"]
+  owner.selected = held
   owner.echo = (next) => {
-    owner.selected.splice(0, owner.selected.length, ...next, "e")
-    return owner.selected
+    held.splice(0, held.length, ...next, "e")
+    return held
   }
   selection.extendTo("c", null)
   owner.echo = (next) => next.slice()
