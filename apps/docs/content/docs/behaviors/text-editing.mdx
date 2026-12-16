@@ -42,17 +42,25 @@ runApp({
 
 ## What it returns
 
-| Method                                                               | What it does                                                                            |
-| -------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `createTextEditing().edit(state, key)`                               | The next `{ value, cursor, reason }` for one line, or null when the key is not an edit. |
-| `createMultilineEditing().edit(state, columns, key)`                 | The next `{ value, cursor, goal, reason }`, or null.                                    |
-| `createMultilineEditing().atEdge(value, cursor, columns, direction)` | Whether the cursor is on the first or last visual row.                                  |
-| `wrapTextRows(value, columns, out?)`                                 | The rows `value` takes at that width, filling `out` when given.                         |
-| `textRowOf(rows, cursor)`                                            | The row a cursor is on; at a wrap, the next row.                                        |
-| `textIndexAt(value, row, column)`                                    | The index in a row nearest to a column, without passing it.                             |
+| Method                                                                                | What it does                                                                            |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `createTextEditing().edit(state, key)`                                                | The next `{ value, cursor, reason }` for one line, or null when the key is not an edit. |
+| `createMultilineEditing().edit(state, columns, key, ambiguousWidth?)`                 | The next `{ value, cursor, goal, reason }`, or null.                                    |
+| `createMultilineEditing().atEdge(value, cursor, columns, direction, ambiguousWidth?)` | Whether the cursor is on the first or last visual row.                                  |
+| `wrapTextRows(value, columns, out?, ambiguousWidth?)`                                 | The rows `value` takes at that width, filling `out` when given.                         |
+| `textRowOf(rows, cursor)`                                                             | The row a cursor is on; at a wrap, the next row.                                        |
+| `textIndexAt(value, row, column, ambiguousWidth?)`                                    | The index in a row nearest to a column, without passing it.                             |
 
 `TextEditReason` is `"input-change"` or `"cursor"`. A multiline edit keeps `goal` at the column Up and Down should return to, or `-1` after any other edit.
 
+Pass `frame.cells.ambiguousWidth` as `ambiguousWidth` to wrap text and move the cursor at the width the terminal uses. The default is 1.
+
+## Selecting text
+
+Pass `anchor` alongside `cursor` to edit a selection. Both are UTF-16 indices between graphemes in the original value. Start with `anchor` equal to `cursor`. When Shift moves the cursor, keep the anchor where it was. After any other edit, set the anchor to the new cursor.
+
+Typing or pasting replaces the range between the two indices. Backspace and Delete remove it. Left and Right without modifiers move to the start or end of the range. In multiline text, passing `anchor` also lets Shift+Up and Shift+Down move between wrapped rows.
+
 ## Built-in components
 
-`Input` uses `createTextEditing`; `Textarea` uses `createMultilineEditing` and `wrapTextRows`. `Input` and `Textarea` add `createInputHistory` and `createScroll` in Wave 7.
+`Input` and `Textarea` manage the anchor, highlight, and clipboard for you when you set [`selectable: true`](/docs/reference/components#text-selection).

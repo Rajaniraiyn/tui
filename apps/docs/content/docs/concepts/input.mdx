@@ -139,15 +139,17 @@ An open `Dialog` takes the focus and keeps the keys inside it until it closes. O
 
 An app chooses one of three mouse modes with `mouse`:
 
-| `mouse`              | The app gets                    | A plain drag selects text  | Where the wheel goes            |
-| -------------------- | ------------------------------- | -------------------------- | ------------------------------- |
-| `true`               | clicks, moves, drags, the wheel | No, use the modifier below | the part under the pointer      |
-| `{ motion: false }`  | clicks and the wheel            | No, use the modifier below | the part under the pointer      |
-| `false`, the default | nothing                         | Yes                        | arrow keys for the focused part |
+| `mouse`              | The app gets                    | The terminal selects on drag | Where the wheel goes            |
+| -------------------- | ------------------------------- | ---------------------------- | ------------------------------- |
+| `true`               | clicks, moves, drags, the wheel | No, use the modifier below   | the part under the pointer      |
+| `{ motion: false }`  | clicks and the wheel            | No, use the modifier below   | the part under the pointer      |
+| `false`, the default | nothing                         | Yes                          | arrow keys for the focused part |
 
 With `true`, a click focuses the part under it: it picks a `Listbox` item, checks a `CheckboxGroup` item, opens a tab, picks a `Table` row, and puts an `Input` or `Textarea` cursor where it lands. `frame.pointer` follows the pointer, and moves and drags arrive for hover and drag handling.
 
-`{ motion: false }` asks for clicks and the wheel only, so pointer moves and drags don't arrive. It still captures the mouse, so selecting text needs the terminal's override key.
+Set `selectable: true` on an `Input`, `Textarea`, `FormField`, or `ScrollArea` with `lines` to let the component [select and copy its text](/docs/reference/components#text-selection). A plain drag selects within that component with `mouse: true`. Shift with the arrow keys works in all three mouse modes.
+
+`{ motion: false }` asks for clicks and the wheel only, so pointer moves and drags don't arrive. It still captures the mouse, so the terminal's own selection needs its override key.
 
 `false` takes nothing. The terminal keeps its native selection on a plain drag, and alternate scroll turns the wheel into arrow keys, so the focused part scrolls or moves its highlight. The terminal reports no pointer position in this mode, so the part with the focus responds, not the part under the pointer. On a `Listbox`, `Table`, or `Tree` the wheel therefore moves the highlight, row by row, as the arrow keys do; a `ScrollArea` scrolls. Use `true` or `{ motion: false }` when the wheel should move the part under the pointer and leave the selection alone.
 
@@ -162,7 +164,7 @@ Alternate scroll is terminal support, not something the app can add where it's m
 | WezTerm      | Doesn't read `?1007`; the wheel is already arrow keys in the alternate screen while no app has captured the mouse, three a tick by default. |
 | Terminal.app | Doesn't read `?1007`; turn on **Scroll alternate screen** in the profile, which is off by default. Fn or Shift then scrolls the view.       |
 
-While an app takes the mouse (`true` or `{ motion: false }`), selecting text needs the terminal's override key: Shift in xterm, Ghostty, kitty, and WezTerm, and Option in iTerm2 and Terminal.app. Some terminals let you change that key. With `false`, a plain drag selects text.
+While an app takes the mouse (`true` or `{ motion: false }`), use the terminal's override key to select across components: Shift in xterm, Ghostty, kitty, and WezTerm, and Option in iTerm2 and Terminal.app. Some terminals let you change that key. With `false`, a plain drag selects text.
 
 An app with a mouse setting maps the saved choice to the option when it starts:
 
@@ -281,8 +283,6 @@ const app = createTestApp({
 app.click(5, 1)
 console.log(app.screen().join("\n"))
 ```
-
-While the app has the mouse (`true` or `{ motion: false }`), selecting text needs the terminal's override key. With `mouse: false`, a plain drag selects text and the wheel moves the focused part.
 
 ## Held keys
 

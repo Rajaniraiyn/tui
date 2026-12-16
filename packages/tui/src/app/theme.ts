@@ -39,7 +39,7 @@ interface Theme {
   warning: StyleInput
   /** What's worth knowing: a hint or a count. */
   info: StyleInput
-  /** The background of a chosen row or cell, under its text. */
+  /** The highlight for selected text and chosen rows or cells. */
   selection: StyleInput
   /** The border of the part with the focus. */
   focusBorder: StyleInput

@@ -11,6 +11,7 @@ import {
 import type { Key } from "../terminal/keys.ts"
 import { Input, type InputProps } from "./input.ts"
 import { Textarea, type TextareaProps } from "./textarea.ts"
+import { limitedText, takesFieldKeys } from "./text-field.ts"
 
 /** A field a `Form` draws. @experimental */
 interface FormField {
@@ -28,8 +29,10 @@ interface FormField {
   description?: string
   /** Whether an empty value is invalid. */
   required?: boolean
-  /** Whether it takes no keys and Tab skips it. Its text is drawn as usual. */
+  /** Prevents edits. Tab skips it unless `selectable` is true. */
   readOnly?: boolean
+  /** Lets the user select and copy text in this field. Off by default. */
+  selectable?: boolean
   /** Whether it takes no keys and Tab skips it. Its text is drawn dimmed. */
   disabled?: boolean
   /** The most characters it takes. Later ones are dropped. */
@@ -231,8 +234,7 @@ function createForm() {
           if (!field || field.disabled || field.readOnly) {
             return false
           }
-          const max = field.maxLength
-          const next = max !== undefined && value.length > max ? value.slice(0, max) : value
+          const next = limitedText(value, field.maxLength)
           if (!controlOf(name).set(next, "imperative", null)) {
             return false
           }
@@ -256,7 +258,7 @@ function createForm() {
         submit: (key: Key | null) => submit(key),
         /** Calls `onCancel`, as Escape does. False when there's no `onCancel`. */
         cancel,
-        /** Whether any field takes keys, so the form itself stays out of the Tab order. */
+        /** Whether the form has a field that accepts edits. */
         hasEditable: () =>
           context.props().disabled !== true &&
           fields().some((field) => field.disabled !== true && field.readOnly !== true),
@@ -316,7 +318,8 @@ function createForm() {
     },
     slots: (slot, Root) => {
       const Content = slot("content", {
-        focusable: (content) => content.props.disabled !== true && !content.api.hasEditable(),
+        focusable: (content) =>
+          content.props.disabled !== true && !content.api.fields().some(takesFieldKeys),
         draw: (content) => {
           const frame = content.frame
           const theme = frame.theme
@@ -376,6 +379,7 @@ function createForm() {
               maxLength: field.maxLength,
               disabled,
               readOnly: field.readOnly,
+              selectable: field.selectable,
               focusable: content.props.focusable === false ? false : undefined,
               onValueChange: (value: string, details: ChangeDetails) =>
                 content.api.change(field.name, value, details),

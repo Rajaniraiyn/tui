@@ -1,23 +1,29 @@
 import { text } from "../app/frame.ts"
 import { instanceStyle } from "../app/theme.ts"
 import { scrollIntoView } from "../behaviors/scroll.ts"
-import { createTextEditing } from "../behaviors/text-editing.ts"
+import { createTextEditing, indexAtColumn } from "../behaviors/text-editing.ts"
 import {
   type ChangeDetails,
-  controllable,
   definePrimitive,
   type PrimitiveContext,
   type RootProps,
 } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
 import { clusterAt, clusterEnd, clusterWidth, widthOf } from "../text/text.ts"
+import { fieldApi, fieldState, takesFieldKeys } from "./text-field.ts"
+import {
+  highlightSelection,
+  moveCursor,
+  prepareSelection,
+  startSelection,
+} from "./text-selection.ts"
 
 /** @experimental */
 interface InputProps extends RootProps {
   /** The text, controlled. */
   value?: string
   defaultValue?: string
-  /** Reasons: `typing`, `paste`, `deletion` or `imperative`. */
+  /** Reasons: `input-change`, `clear-press` or `imperative`. */
   onValueChange?: (value: string, details: ChangeDetails) => void
   /** Drawn dimmed while the input is empty. */
   placeholder?: string
@@ -25,8 +31,10 @@ interface InputProps extends RootProps {
   onSubmit?: (value: string, key: Key | null) => void
   /** Whether it takes no keys and Tab skips it. Its text is drawn dimmed. */
   disabled?: boolean
-  /** Whether it takes no keys and Tab skips it. Its text is drawn as usual. */
+  /** Prevents edits. Tab skips it unless `selectable` is true. */
   readOnly?: boolean
+  /** Lets the user select with Shift or a drag and copy with Ctrl+C. Off by default. */
+  selectable?: boolean
   /** Why it's invalid, drawn by `Message`. The text is drawn in the theme's `destructive` style. */
   error?: string
   /** Drawn by `Message` under the field while it has no error. */
@@ -43,109 +51,15 @@ function createInput() {
   return definePrimitive({
     name: "input",
     raised: true,
-    state: (context: PrimitiveContext<InputProps>) => {
-      const initial = context.props().value ?? context.props().defaultValue ?? ""
-      return {
-        value: controllable(
-          context,
-          "value",
-          (props) => props.value,
-          context.props().defaultValue ?? "",
-          (props, value, details) => props.onValueChange?.(value, details),
-        ),
-        /** Where the cursor is: a UTF-16 index into the value. */
-        cursor: initial.length,
-        /** The first column in view. */
-        offset: 0,
-      }
-    },
+    state: (context: PrimitiveContext<InputProps>) => fieldState(context),
     api: (context, state) => {
       const editing = createTextEditing()
-      function locked() {
-        const props = context.props()
-        return props.disabled === true || props.readOnly === true
-      }
-      function limited(value: string) {
-        const max = context.props().maxLength
-        return max === undefined ? value : value.slice(0, max)
-      }
-      function edit(key: Key) {
-        if (locked()) {
-          return false
-        }
-        const value = state.value.get()
-        if (key.name === "enter" && !key.ctrl && !key.alt && !key.shift) {
-          const submit = context.props().onSubmit
-          if (!submit || !key.alone) {
-            return false
-          }
-          submit(value, key)
-          return true
-        }
-        const next = editing.edit({ value, cursor: state.cursor }, key)
-        if (next === null) {
-          return false
-        }
-        const max = context.props().maxLength
-        let edited = next
-        if (max !== undefined && next.value.length > max && next.value.length > value.length) {
-          // Only the inserted text gives way: existing text is never dropped.
-          const added = next.value.length - value.length
-          const room = max - value.length
-          const start = next.cursor - added
-          if (room <= 0 || start < 0) {
-            return true
-          }
-          const keep = Math.min(added, room)
-          edited = {
-            ...next,
-            value:
-              next.value.slice(0, start) +
-              next.value.slice(start, start + keep) +
-              next.value.slice(start + added),
-            cursor: start + keep,
-          }
-        }
-        if (edited.value === value || state.value.set(edited.value, edited.reason, key)) {
-          state.cursor = edited.cursor
-          context.redraw()
-        }
-        return true
-      }
-      return {
-        /** Replaces the text and puts the cursor at its end. */
-        setValue: (value: string) => {
-          if (locked()) {
-            return
-          }
-          const next = limited(value)
-          if (state.value.set(next, "imperative", null)) {
-            state.cursor = next.length
-          }
-        },
-        /** Empties the text. False when it was already empty or the change was canceled. */
-        clear: () => {
-          if (locked() || state.value.get() === "") {
-            return false
-          }
-          if (state.value.set("", "clear-press", null)) {
-            state.cursor = 0
-            return true
-          }
-          return false
-        },
-        /** Calls `onSubmit` with the text, as Enter does. False when there's no `onSubmit`. */
-        submit: () => {
-          const submit = context.props().onSubmit
-          if (!submit) {
-            return false
-          }
-          submit(state.value.get(), null)
-          return true
-        },
-        /** What a key does to the text, as `Field` does with it. True when it did something. */
-        edit,
-      }
+      return fieldApi(
+        context,
+        state,
+        (current, key) => editing.edit(current, key),
+        (key) => key.name === "enter" && !key.ctrl && !key.alt && !key.shift,
+      )
     },
     agent: (root) => ({
       state: { value: root.state.value.get(), placeholder: root.props.placeholder ?? "" },
@@ -161,38 +75,33 @@ function createInput() {
     slots: (slot, Root) => {
       const Field = slot("field", {
         fill: true,
-        focusable: (field) => field.props.disabled !== true && field.props.readOnly !== true,
+        focusable: (field) => takesFieldKeys(field.props),
         keys: (key, field) => field.api.edit(key) || (field.props.onKey?.(key) ?? false),
         mouse: (key, field) => {
           const mouse = key.mouse
           if (
             mouse?.action !== "press" ||
             mouse.button !== "left" ||
-            field.props.disabled ||
-            field.props.readOnly
+            !takesFieldKeys(field.props)
           ) {
             return false
           }
-          // The cursor goes before the character clicked on, or after the text.
-          const value = field.state.value.get()
-          const target = field.state.offset + mouse.x - field.rect.x
-          let column = 0
-          let at = 0
-          while (at < value.length) {
-            const packed = clusterAt(value, at)
-            const width = clusterWidth(packed)
-            if (column + width > target) {
-              break
-            }
-            column += width
-            at = clusterEnd(packed)
-          }
-          field.state.cursor = at
+          const state = field.state
+          const value = state.value.get()
+          const at = (column: number) =>
+            indexAtColumn(value, state.offset + column, field.frame.cells.ambiguousWidth)
+          moveCursor(state, at(mouse.x - field.rect.x), key.shift)
+          startSelection(state.selection, (x, _y, rect) => moveCursor(state, at(x - rect.x), true))
           return true
         },
         draw: (field) => {
           const { x, y, columns } = field.rect
           const value = field.state.value.get()
+          prepareSelection(
+            field,
+            value,
+            field.props.error ? field.theme.destructive : field.props.style,
+          )
           const cursor = Math.max(0, Math.min(value.length, field.state.cursor))
           field.state.cursor = cursor
           const placeholder = field.props.placeholder ?? ""
@@ -207,16 +116,22 @@ function createInput() {
               field.rect,
             )
           }
-          const column = widthOf(value.slice(0, cursor))
+          const ambiguous = field.frame.cells.ambiguousWidth
+          const column = widthOf(value.slice(0, cursor), ambiguous)
           // One column past the text is where the cursor sits at its end.
-          const scrolled = scrollIntoView(field.state.offset, column, columns, widthOf(value) + 1)
+          const scrolled = scrollIntoView(
+            field.state.offset,
+            column,
+            columns,
+            widthOf(value, ambiguous) + 1,
+          )
           // A wide character can't be cut in half: the view starts where the next character
           // starts, so the text, the cursor and the mouse count columns from the same place.
           // The first walk finds that place; the second draws from it.
           let at = 0
           let shown = 0
           while (at < value.length && shown < scrolled) {
-            const packed = clusterAt(value, at)
+            const packed = clusterAt(value, at, ambiguous)
             shown += clusterWidth(packed)
             at = clusterEnd(packed)
           }
@@ -225,7 +140,7 @@ function createInput() {
           const end = offset + columns
           let to = value.length
           while (at < value.length) {
-            const packed = clusterAt(value, at)
+            const packed = clusterAt(value, at, ambiguous)
             const width = clusterWidth(packed)
             if (shown + width > end) {
               to = at
@@ -243,6 +158,7 @@ function createInput() {
                 ? theme.destructive
                 : field.style
           text(field.frame, x, y, value.slice(from, to), style, field.rect)
+          highlightSelection(field.state.selection, y, from, to)
           if (field.focused) {
             field.frame.cursor = { x: x + column - offset, y }
           }
