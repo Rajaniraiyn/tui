@@ -251,14 +251,21 @@ function createSlider() {
         const valueRoom = Math.max(0, columns - labelWidth)
         // The value takes the room the label leaves it: drawn whole it would overdraw the label,
         // and one wider than the rect would lose its own first characters to the left edge. The
-        // gap goes before any digit does.
-        const valueText =
-          part.props.showValue === false
-            ? ""
-            : widthOf(gap + shown) <= valueRoom
-              ? gap + shown
-              : truncate(shown, valueRoom)
-        const valueWidth = widthOf(valueText)
+        // gap goes before any digit does. This runs every frame, so `shown` is measured once and
+        // the gap, all ASCII spaces, counts its own width: `valueWidth` is what gets drawn.
+        let valueText = ""
+        let valueWidth = 0
+        if (part.props.showValue !== false) {
+          const shownWidth = widthOf(shown)
+          const wholeWidth = gap.length + shownWidth
+          if (wholeWidth <= valueRoom) {
+            valueText = gap + shown
+            valueWidth = wholeWidth
+          } else {
+            valueText = truncate(shown, valueRoom)
+            valueWidth = widthOf(valueText)
+          }
+        }
         text(part.frame, x, y, label, styleOf(disabled ? theme.disabled : theme.muted), part.rect)
         // In a rect with no rows there is no track to draw or to click.
         if (part.rect.rows > 0) {
@@ -267,7 +274,7 @@ function createSlider() {
         const valueStyle = styleOf(
           disabled ? theme.disabled : part.focused ? mergeStyles(NONE, theme.highlight) : NONE,
         )
-        text(part.frame, x + columns - widthOf(valueText), y, valueText, valueStyle, part.rect)
+        text(part.frame, x + columns - valueWidth, y, valueText, valueStyle, part.rect)
       }
       return { Root, Content: skippable(live, off), Track }
     },
