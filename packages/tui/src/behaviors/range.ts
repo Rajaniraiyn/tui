@@ -125,7 +125,20 @@ function gridEdge(low: number, size: number, value: number, precision: number, u
     return value
   }
   const count = up ? Math.ceil(steps - 1e-9) : Math.floor(steps + 1e-9)
-  return round(atStep(low, size, count), precision)
+  let candidate = round(atStep(low, size, count), precision)
+  if (up && candidate < value) {
+    const next = round(atStep(low, size, count + 1), precision)
+    if (next > candidate) {
+      candidate = next
+    }
+  }
+  if (!up && candidate > value) {
+    const next = round(atStep(low, size, count - 1), precision)
+    if (next < candidate) {
+      candidate = next
+    }
+  }
+  return candidate
 }
 
 /**

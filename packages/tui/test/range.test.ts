@@ -162,6 +162,24 @@ test("a neighbor limit that falls between grid points still keeps the gap", () =
   assert.deepEqual(run.values, [0.35, 0.75, 1])
 })
 
+test("a neighbor just past a grid point stops on the next grid point in both directions", () => {
+  const left = harness([1.0000000001, 8], { step: 1 })
+  left.range.keys(key("home"), 1)
+  assert.deepEqual(left.values, [1.0000000001, 2])
+  const right = harness([2, 7.9999999999], { step: 1, max: 10 })
+  right.range.keys(key("end"), 0)
+  assert.deepEqual(right.values, [7, 7.9999999999])
+})
+
+test("a gap next to an off-grid neighbor stops on the grid in both directions", () => {
+  const left = harness([1.0000000001, 8], { step: 1, gap: 1 })
+  left.range.setThumb(1, 0, "item-drag", null)
+  assert.deepEqual(left.values, [1.0000000001, 3])
+  const right = harness([2, 7.9999999999], { step: 1, gap: 1, max: 10 })
+  right.range.setThumb(0, 10, "item-drag", null)
+  assert.deepEqual(right.values, [6, 7.9999999999])
+})
+
 test("a vertical range puts the maximum at the top in both directions", () => {
   const axis = createRange({
     min: () => 0,
@@ -338,6 +356,19 @@ test("a gap keeps its size at every scale and next to an off-grid end", () => {
   const tiny = harness([0, 2.8e-15], { step: 1e-15, gap: 1, max: 2.8e-15 })
   assert.equal(tiny.range.setThumb(0, 1, "item-drag", null), true)
   assert.deepEqual(tiny.values, [1e-15, 2.8e-15])
+})
+
+test("a grid point past the double range falls back to the finite endpoint", () => {
+  const top = harness([1.0000000001e308, Number.MAX_VALUE], { step: 1e308, max: Number.MAX_VALUE })
+  top.range.keys(key("home"), 1)
+  assert.deepEqual(top.values, [1.0000000001e308, Number.MAX_VALUE])
+  const bottom = harness([-Number.MAX_VALUE, -1.0000000001e308], {
+    step: 1e308,
+    min: -Number.MAX_VALUE,
+    max: 0,
+  })
+  bottom.range.keys(key("end"), 0)
+  assert.deepEqual(bottom.values, [-Number.MAX_VALUE, -1.0000000001e308])
 })
 
 test("a gap narrower than the rounding precision still holds", () => {
