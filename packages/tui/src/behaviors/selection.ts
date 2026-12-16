@@ -261,6 +261,7 @@ function selectionExtendTo(
     }
   }
   const reason = key && key.name !== "mouse" ? "list-navigation" : key ? "item-press" : "imperative"
+  const baseline = own ? null : selected.slice()
   const snapshot = next.slice()
   const changed = options.set(next, reason, key)
   if (changed) {
@@ -269,9 +270,8 @@ function selectionExtendTo(
     if (own) {
       queuePending(state, snapshot)
     } else {
-      const confirmed = selected.slice()
-      state.confirmed = confirmed
-      state.pending = matchesValues(confirmed, snapshot) ? [] : [snapshot]
+      state.confirmed = baseline
+      state.pending = matchesValues(baseline, snapshot) ? [] : [snapshot]
     }
   }
   return changed

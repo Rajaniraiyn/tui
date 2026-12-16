@@ -289,6 +289,19 @@ test("createSelection treats an owner's edit of the values it was handed as exte
   assert.deepEqual(owner.emitted.at(-1), ["a", "c", "d"])
 })
 
+test("createSelection notices in-place additions made to selected inside set", () => {
+  const { owner, selection } = controlled(["a", "b", "c", "d", "e"])
+  owner.selected = ["a"]
+  owner.echo = (next) => {
+    owner.selected.splice(0, owner.selected.length, ...next, "e")
+    return owner.selected
+  }
+  selection.extendTo("c", null)
+  owner.echo = (next) => next.slice()
+  selection.extendTo("b", null)
+  assert.deepEqual(owner.emitted.at(-1), ["a", "b", "c", "e"])
+})
+
 test("createSelection draws a long range in its own order with one read", () => {
   const values = Array.from({ length: 2000 }, (_, index) => `v${index}`)
   const { owner, selection } = controlled(values)
