@@ -1,4 +1,11 @@
-import { createCollection, createList, createSelection, createTypeahead, runApp, text } from "tui"
+import {
+  createCollection,
+  createList,
+  createSelection,
+  createTypeaheadState,
+  runApp,
+  text,
+} from "tui"
 
 const entries = [
   { value: "inbox", label: "Inbox" },
@@ -10,7 +17,7 @@ let highlighted = ""
 let selected: readonly string[] = []
 const collection = createCollection({ items: () => entries })
 const list = createList({
-  collection,
+  source: collection,
   highlighted: {
     get: () => highlighted,
     set: (value) => {
@@ -24,7 +31,7 @@ const list = createList({
     return true
   },
   selection: createSelection,
-  typeahead: createTypeahead,
+  typeahead: () => createTypeaheadState(),
   loop: () => true,
 })
 

@@ -401,6 +401,24 @@ test("a prompt's plain lines go to the stream it's given", () => {
   assert.ok(!result.stdout.replace(line, "").includes("? Name"), "nothing is drawn on stdout")
 })
 
+/** How many times a render trims a row. */
+function countTrims(render: () => Uint8Array) {
+  const trimEnd = String.prototype.trimEnd
+  let count = 0
+  // oxlint-disable-next-line no-extend-native -- counting the rows the frame trims is the point
+  String.prototype.trimEnd = function (this: string) {
+    count++
+    return trimEnd.call(this)
+  }
+  try {
+    render()
+  } finally {
+    // oxlint-disable-next-line no-extend-native -- putting back what the test swapped
+    String.prototype.trimEnd = trimEnd
+  }
+  return count
+}
+
 test("a plain frame is its rows as text, without escapes, styles or trailing space", () => {
   const styles = createStyles()
   const cells = createCells(12, 4)
@@ -410,6 +428,33 @@ test("a plain frame is its rows as text, without escapes, styles or trailing spa
   const drawn = new TextDecoder().decode(bytes)
   assert.equal(drawn, "hello\n\nthere\n")
   assert.ok(!drawn.includes(escape))
+})
+
+test("a plain frame builds each of its rows once", () => {
+  const styles = createStyles()
+  const cells = createCells(80, 24)
+  for (let row = 0; row < 24; row++) {
+    write(cells, 0, row, `row ${row}`, 0)
+  }
+  const renderer = createRenderer(styles, { plain: true })
+  const drawn = new TextDecoder().decode(renderer.render(cells))
+  assert.equal(drawn.split("\n").length, 25, "a line for each row")
+  const trims = countTrims(() => renderer.render(cells))
+  assert.ok(trims <= 24, `a 24 row frame trimmed its rows ${trims} times`)
+})
+
+test("a plain frame draws a smaller one after a larger one as its own rows", () => {
+  const styles = createStyles()
+  const renderer = createRenderer(styles, { plain: true })
+  const large = createCells(20, 6)
+  for (let row = 0; row < 6; row++) {
+    write(large, 0, row, `row ${row}`, 0)
+  }
+  renderer.render(large)
+  const small = createCells(20, 3)
+  write(small, 0, 0, "top", 0)
+  write(small, 0, 2, "bottom", 0)
+  assert.equal(new TextDecoder().decode(renderer.render(small)), "top\n\nbottom\n")
 })
 
 test("a fullscreen app off a terminal writes its last frame, as text", () => {

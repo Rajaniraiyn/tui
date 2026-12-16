@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import {
+  clusterAt,
+  clusterEnd,
   createTestApp,
   createTextEditing,
   createTypeahead,
@@ -535,6 +537,79 @@ test("text editing moves by word and deletes by word", () => {
   assert.equal(edit({ ...state, cursor: 4 }, key("char", "k", { ctrl: true }))?.value, "one ")
   assert.equal(edit({ value: "a👍🏽", cursor: 5 }, key("backspace"))?.value, "a", "a whole emoji")
   assert.equal(edit({ value: "", cursor: 0 }, key("backspace")), null)
+})
+
+const wordChar = (char: string) =>
+  char !== "" && !/\s/.test(char) && !/[.,;:!?'"()[\]{}<>/\\|`~@#$%^&*+=-]/.test(char)
+
+/** The word move as a cluster-by-cluster walk back from the cursor, the slow way it reads. */
+function slowWordBefore(text: string, index: number) {
+  const previous = (from: number) => {
+    let at = 0
+    let before = 0
+    while (at < from && at < text.length) {
+      before = at
+      at = clusterEnd(clusterAt(text, at))
+    }
+    return before
+  }
+  let at = index
+  while (at > 0 && !wordChar(text[previous(at)] ?? "")) {
+    at = previous(at)
+  }
+  while (at > 0 && wordChar(text[previous(at)] ?? "")) {
+    at = previous(at)
+  }
+  return at
+}
+
+test("a word move lands where a walk back over the clusters lands, at every cursor", () => {
+  const { edit } = createTextEditing()
+  const lines = [
+    "one two  three",
+    "  leading, and trailing ...  ",
+    "snake_case and kebab-case, url https://example.com/a?b=c#d!",
+    "a👍🏽b 🇺🇸 👍🏽👨‍👩‍👧 e\u0301x 1️⃣key",
+    "word\u00a0nbsp\u00a0here",
+    "((((( )))))....;;;;",
+  ]
+  for (const value of lines) {
+    for (let cursor = 0; cursor <= value.length; cursor++) {
+      const at = slowWordBefore(value, cursor)
+      const where = `cursor ${cursor} of ${JSON.stringify(value)}`
+      assert.equal(edit({ value, cursor }, key("left", "", { alt: true }))?.cursor, at, where)
+      assert.equal(edit({ value, cursor }, key("left", "", { ctrl: true }))?.cursor, at, where)
+      assert.equal(edit({ value, cursor }, key("char", "b", { alt: true }))?.cursor, at, where)
+      const back = edit({ value, cursor }, key("backspace", "", { alt: true }))
+      if (at === cursor) {
+        assert.equal(back, null, where)
+      } else {
+        assert.equal(back?.value, value.slice(0, at) + value.slice(cursor), where)
+      }
+      const wiped = edit({ value, cursor }, key("char", "w", { ctrl: true }))
+      if (at === cursor) {
+        assert.equal(wiped, null, where)
+      } else {
+        assert.equal(wiped?.value, value.slice(0, at) + value.slice(cursor), where)
+      }
+    }
+  }
+})
+
+test("a word move over a long token lands at its start", () => {
+  const { edit } = createTextEditing()
+  const token = "x".repeat(32_000)
+  const value = `keep ${token}`
+  assert.equal(edit({ value, cursor: value.length }, key("left", "", { alt: true }))?.cursor, 5)
+  assert.equal(
+    edit({ value, cursor: value.length }, key("char", "b", { alt: true }))?.cursor,
+    5,
+    "the whole token is one word, however long",
+  )
+  assert.equal(
+    edit({ value, cursor: value.length }, key("backspace", "", { alt: true }))?.value,
+    "keep ",
+  )
 })
 
 test("typeahead matches labels whatever the case of the keys", () => {

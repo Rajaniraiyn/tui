@@ -465,3 +465,62 @@ test("a controlled tree folded by its owner highlights the branch its row is ins
   // A value the tree doesn't have still falls back to the first row.
   assert.equal(flattenTree(items, expanded)[0]?.value, "a")
 })
+
+test("the keys and typeahead skip a disabled node", () => {
+  const some: readonly TreeItem[] = [
+    { value: "a", label: "Alpha" },
+    { value: "b", label: "Bravo", disabled: true },
+    { value: "c", label: "Charlie" },
+  ]
+  const highlighted: string[] = []
+  const picks: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame: Frame) =>
+      Tree.Root(
+        frame,
+        {
+          items: some,
+          loop: false,
+          onHighlight: (value) => highlighted.push(value),
+          onValueChange: (value) => picks.push(value),
+        },
+        (root) => Tree.Content(root, frame.rect),
+      ),
+  })
+  assert.deepEqual(app.screen(), ["  Alpha", "  Bravo", "  Charlie"])
+  app.press("down")
+  app.press("b")
+  assert.ok(!highlighted.includes("b"), highlighted.join(","))
+  assert.equal(highlighted.at(-1), "c")
+  app.press("enter")
+  assert.deepEqual(picks, ["c"])
+})
+
+test("the keys stop at a disabled node below the fold", () => {
+  const rows: readonly TreeItem[] = [
+    { value: "a", label: "Alpha" },
+    { value: "b", label: "Bravo" },
+    { value: "c", label: "Charlie" },
+    { value: "d", label: "Delta" },
+    { value: "e", label: "Echo", disabled: true },
+  ]
+  const highlighted: string[] = []
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame: Frame) =>
+      Tree.Root(
+        frame,
+        { items: rows, loop: false, onHighlight: (value) => highlighted.push(value) },
+        (root) => Tree.Content(root, frame.rect),
+      ),
+  })
+  for (let press = 0; press < 4; press++) {
+    app.press("down")
+  }
+  assert.ok(!highlighted.includes("e"), `Echo is disabled, drawn or not: ${highlighted.join(",")}`)
+  assert.equal(highlighted.at(-1), "d")
+  assert.deepEqual(app.screen(), ["  Bravo", "  Charlie", "  Delta"], "the view stays on Delta")
+})
