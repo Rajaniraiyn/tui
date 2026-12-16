@@ -77,6 +77,20 @@ function positionOf(items: readonly ListboxItem[], value: string) {
   return -1
 }
 
+/**
+ * The value of the first item `items` holds, or "": a hole in the array is no item, and neither
+ * is an entry that holds nothing.
+ */
+function firstOf(items: readonly ListboxItem[]) {
+  for (let index = 0; index < items.length; index++) {
+    const item = items[index]
+    if (item) {
+      return item.value
+    }
+  }
+  return ""
+}
+
 // Where `value` sits in the frame's items, or -1: each value is looked for once a frame rather
 // than once a row, and the answers are dropped when the frame or the items change.
 function indexOf(state: SelectState, items: readonly ListboxItem[], value: string, frame: number) {
@@ -114,7 +128,7 @@ function currentOf(state: SelectState, props: SelectProps, frame: number) {
   if (isValid(state, items, chosen, frame)) {
     return chosen
   }
-  return items[0]?.value || ""
+  return firstOf(items)
 }
 
 /** The item the keys are on, read from the items as they are now: keys see an edit in place. */
@@ -127,7 +141,7 @@ function currentNow(state: SelectState, items: readonly ListboxItem[]) {
   if (positionOf(items, chosen) >= 0) {
     return chosen
   }
-  return items[0]?.value || ""
+  return firstOf(items)
 }
 
 function createSelect() {
@@ -163,6 +177,10 @@ function createSelect() {
       places: new Map<string, number>(),
     }),
     api: (context, state) => {
+      // The items one move of the keys is walking, for `isMissing`: held for the length of that
+      // move, so the key path builds no closure and reads an entry the way `positionOf` does.
+      let navigating: readonly ListboxItem[] = NO_ITEMS
+      const isMissing = (position: number) => !navigating[position]
       const navigation = createNavigationState({
         loop: () => context.props().loop ?? true,
       })
@@ -222,9 +240,10 @@ function createSelect() {
         // so the keys move past it rather than stop on it.
         const all = items()
         const at = current()
-        const missing = (position: number) => all[position] === undefined
         const from = positionOf(all, at)
-        const index = navigationMoveIndex(navigation, all.length, from, key, missing)
+        navigating = all
+        const index = navigationMoveIndex(navigation, all.length, from, key, isMissing)
+        navigating = NO_ITEMS
         const moved = index === null ? null : (all[index]?.value ?? null)
         if (moved !== null) {
           state.highlighted.set(moved, "list-navigation", key)
@@ -416,12 +435,12 @@ function createSelect() {
         const offset = scrollIntoView(part.state.offset, index, rows, items.length)
         part.state.offset = offset
         for (let row = 0; row < rows && offset + row < items.length; row++) {
-          Item(
-            part,
-            { x: part.rect.x, y: part.rect.y + 1 + row, columns, rows: 1 },
-            null,
-            items[offset + row],
-          )
+          const item = items[offset + row]
+          // A hole is no item: drawing one would put the chosen mark on an empty row.
+          if (!item) {
+            continue
+          }
+          Item(part, { x: part.rect.x, y: part.rect.y + 1 + row, columns, rows: 1 }, null, item)
         }
       }
       return { Root, Content: skippable(live, off), Item }
