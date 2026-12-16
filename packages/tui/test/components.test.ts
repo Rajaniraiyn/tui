@@ -30,7 +30,7 @@ function appleLabel() {
   return "Apple"
 }
 
-function limitedInput(maxLength: number, initial = "") {
+function limitedInput(maxLength: number | undefined, initial = "") {
   const state = { value: initial, api: null as { setValue: (value: string) => void } | null }
   const app = createTestApp({
     view: (frame: Frame) =>
@@ -244,13 +244,27 @@ test("an input's maxLength keeps whole characters, as a textarea does", () => {
   room.app.input("\x1b[200~😀😀\x1b[201~")
   assert.equal(room.state.value, "abc😀")
   assert.doesNotMatch(room.state.value, /\p{Cs}/u)
-  const joining = limitedInput(4, "🇸")
-  joining.app.press("home")
-  joining.app.input("\x1b[200~🇺x\x1b[201~")
-  assert.equal(joining.state.value, "🇺🇸")
-  assert.deepEqual(joining.app.frame.cursor, { x: 2, y: 0 })
-  joining.app.press("backspace")
-  assert.equal(joining.state.value, "")
+  for (const { maxLength, pasted } of [
+    { maxLength: 4, pasted: "🇺x" },
+    { maxLength: 4, pasted: "🇺" },
+    { maxLength: undefined, pasted: "🇺" },
+  ]) {
+    const joining = limitedInput(maxLength, "🇸")
+    joining.app.press("home")
+    joining.app.input(`\x1b[200~${pasted}\x1b[201~`)
+    assert.equal(joining.state.value, "🇺🇸", `${pasted} at ${maxLength ?? "no limit"}`)
+    assert.deepEqual(joining.app.frame.cursor, { x: 2, y: 0 })
+    joining.app.press("backspace")
+    assert.equal(joining.state.value, "")
+  }
+  const deleting = limitedInput(undefined, "🇺x🇸")
+  deleting.app.press("home")
+  deleting.app.press("right")
+  deleting.app.press("delete")
+  assert.equal(deleting.state.value, "🇺🇸")
+  assert.deepEqual(deleting.app.frame.cursor, { x: 2, y: 0 })
+  deleting.app.press("backspace")
+  assert.equal(deleting.state.value, "")
   for (const { maxLength, given, value } of [
     { maxLength: 10, given: family, value: "" },
     { maxLength: 2.5, given: "abc", value: "ab" },

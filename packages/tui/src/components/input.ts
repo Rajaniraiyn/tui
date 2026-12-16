@@ -95,7 +95,8 @@ function createInput() {
           submit(value, key)
           return true
         }
-        const next = editing.edit({ value, cursor: state.cursor }, key)
+        const cursor = Math.max(0, Math.min(value.length, state.cursor))
+        const next = editing.edit({ value, cursor }, key)
         if (next === null) {
           return false
         }
@@ -105,8 +106,8 @@ function createInput() {
           // Only the inserted text gives way: existing text is never dropped.
           const added = next.value.length - value.length
           const room = max - value.length
-          const start = next.cursor - added
-          if (room <= 0 || start < 0) {
+          const start = cursor
+          if (room <= 0) {
             return true
           }
           const keep = insertPrefixEnd(next.value, start, start + room)

@@ -115,7 +115,13 @@ function createTextarea() {
         return max === undefined ? undefined : wholeLimit(max)
       }
 
-      function change(value: string, cursor: number, reason: TextEditReason, key: Key) {
+      function change(
+        value: string,
+        cursor: number,
+        start: number,
+        reason: TextEditReason,
+        key: Key,
+      ) {
         const before = state.value.get()
         const max = limit()
         let edited = value
@@ -124,8 +130,7 @@ function createTextarea() {
           // Only the inserted text gives way: existing text is never dropped.
           const added = value.length - before.length
           const room = max - before.length
-          const start = cursor - added
-          if (room <= 0 || start < 0) {
+          if (room <= 0) {
             return true
           }
           const keep = insertPrefixEnd(value, start, start + room)
@@ -163,7 +168,7 @@ function createTextarea() {
           return false
         }
         state.goal = next.goal
-        return change(next.value, next.cursor, next.reason, key)
+        return change(next.value, next.cursor, cursor, next.reason, key)
       }
 
       return {

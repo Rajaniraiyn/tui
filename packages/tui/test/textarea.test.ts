@@ -231,6 +231,22 @@ test("maxLength counts an insertion that joins the text as one character", () =>
   assert.deepEqual(flag.app.frame.cursor, { x: 2, y: 0 })
   flag.app.press("backspace")
   assert.equal(flag.state.value, "")
+  for (const maxLength of [4, undefined]) {
+    const exact = textarea({ maxLength, defaultValue: "🇸" })
+    exact.app.press("home")
+    exact.app.input("\x1b[200~🇺\x1b[201~")
+    assert.equal(exact.state.value, "🇺🇸", `exact fit at ${maxLength ?? "no limit"}`)
+    assert.deepEqual(exact.app.frame.cursor, { x: 2, y: 0 })
+    exact.app.press("backspace")
+    assert.equal(exact.state.value, "")
+  }
+  const merged = textarea({ defaultValue: "🇺\n🇸" })
+  merged.app.press("home")
+  merged.app.press("backspace")
+  assert.equal(merged.state.value, "🇺🇸")
+  assert.deepEqual(merged.app.frame.cursor, { x: 2, y: 0 })
+  merged.app.press("backspace")
+  assert.equal(merged.state.value, "")
 })
 
 test("maxLength cuts a set textarea value at a whole character", () => {
