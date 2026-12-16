@@ -67,8 +67,10 @@ function createScreen(columns: number, rows: number) {
   let savedY = 0
   // Whether anything has shown on the screen yet: a character other than a space, or a color.
   let painted = false
-  // The style ids of the frame last drawn into, by attributes and then both colors.
+  // The style ids of the frame last drawn into, by attributes and then both colors, and the
+  // table they came from: a table that starts over leaves none of them.
   let styled: Styles | null = null
+  let styledGeneration = -1
   let ids: Map<number, number>[] = []
 
   /** Blanks the other half of a wide character that writing over `at` breaks, as `cells` does. */
@@ -547,8 +549,10 @@ function createScreen(columns: number, rows: number) {
     },
     /** Draws the screen from its row `top` into `cells` at `rect`'s top left, as far as both reach. */
     draw(cells: Cells, styles: Styles, rect: Rect, top: number = 0) {
-      if (styled !== styles) {
+      const generation = styles.generation()
+      if (styled !== styles || styledGeneration !== generation) {
         styled = styles
+        styledGeneration = generation
         ids = []
       }
       const across = Math.min(width, rect.columns)

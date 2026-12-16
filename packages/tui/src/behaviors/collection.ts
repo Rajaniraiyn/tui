@@ -598,6 +598,11 @@ function createCollection<Item extends CollectionItem = CollectionItem>(options:
       sync()
       return plainState === null ? itemCount : plainState.count
     },
+    /** How many drawable rows there are, group headings and separators included. */
+    rowCount() {
+      sync()
+      return plainState === null ? rowCount : plainState.count
+    },
     /** The item values in order, in an array reused until the entries change. */
     values() {
       sync()

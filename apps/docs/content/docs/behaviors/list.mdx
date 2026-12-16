@@ -4,10 +4,17 @@ description: Compose a collection, a highlight, selection, typeahead, navigation
 type: reference
 ---
 
-`createList` is the engine behind list-like components. It reads a `createCollection`, keeps a highlight, and handles the arrows, Home and End, the page keys, and the wheel. Selection and typeahead are opt-in: pass `createSelection` and `createTypeahead` when the list selects, types ahead, or both, and they add Enter and Space, Shift ranges, Ctrl+A, clicks, and typed letters. It changes the caller's state and draws nothing, so the caller decides the rows and their look.
+`createList` is the engine behind list-like components. It reads the rows a source hands it, such as a `createCollection`, keeps a highlight, and handles the arrows, Home and End, the page keys, and the wheel. Selection and typeahead are opt-in: pass `createSelection` and a typeahead built from `createTypeaheadState` when the list selects, types ahead, or both, and they add Enter and Space, Shift ranges, Ctrl+A, clicks, and typed letters. It changes the caller's state and draws nothing, so the caller decides the rows and their look.
 
 ```ts
-import { createCollection, createList, createSelection, createTypeahead, runApp, text } from "tui"
+import {
+  createCollection,
+  createList,
+  createSelection,
+  createTypeaheadState,
+  runApp,
+  text,
+} from "tui"
 
 const entries = [
   { value: "inbox", label: "Inbox" },
@@ -19,7 +26,7 @@ let highlighted = ""
 let selected: readonly string[] = []
 const collection = createCollection({ items: () => entries })
 const list = createList({
-  collection,
+  source: collection,
   highlighted: {
     get: () => highlighted,
     set: (value) => {
@@ -33,7 +40,7 @@ const list = createList({
     return true
   },
   selection: createSelection,
-  typeahead: createTypeahead,
+  typeahead: () => createTypeaheadState(),
   loop: () => true,
 })
 
@@ -60,35 +67,38 @@ runApp({
 
 ## Options
 
-| Option            | What it does                                                                            |
-| ----------------- | --------------------------------------------------------------------------------------- |
-| `collection`      | The `createCollection` to read. Its rows are the items, group headings, and separators. |
-| `highlighted`     | A `Controllable<string>` for the item the keys are on.                                  |
-| `selected()`      | The selected values now, in draw order.                                                 |
-| `hasSelected()`   | Whether a value is selected, when that is cheaper than building the list.               |
-| `setSelected()`   | Stores the selected values. True when they changed.                                     |
-| `selectionMode()` | `"single"` (default) or `"multiple"`.                                                   |
-| `activation()`    | `"automatic"` selects as the keys move; `"manual"` (default) waits for Enter or Space.  |
-| `orientation()`   | `"vertical"` (default), `"horizontal"`, or `"both"`.                                    |
-| `loop()`          | Whether moving past an end wraps. False unless set.                                     |
-| `selection`       | Builds the selection, such as `createSelection`. Nothing selects when unset.            |
-| `typeahead`       | Builds the typeahead, such as `createTypeahead`. Typed letters do nothing when unset.   |
-| `spaceSelects()`  | Whether Space picks. True unless set.                                                   |
-| `selectAll()`     | Whether Ctrl+A toggles every enabled item in multiple mode. True unless set.            |
-| `disabled()`      | Whether the list takes nothing. False unless set.                                       |
-| `anchor()`        | What the view keeps in place as rows change. `"top"` unless set.                        |
-| `wheelAsArrows()` | Whether the wheel moves the highlight instead of the view. False unless set.            |
-| `onItemPress()`   | Runs before selection on Enter, Space, or a click that the component handles itself.    |
-| `onEnter()`       | Runs before selection on Enter, such as a submit. True when it took the key.            |
-| `multipleClick()` | `"replace"` (default) or `"toggle"` for a plain click in multiple mode.                 |
+| Option            | What it does                                                                                        |
+| ----------------- | --------------------------------------------------------------------------------------------------- |
+| `source`          | The rows to read: a `createCollection`, or the rows a component flattens itself.                    |
+| `highlighted`     | A `Controllable<string>` for the item the keys are on.                                              |
+| `selected()`      | The selected values now, in draw order.                                                             |
+| `hasSelected()`   | Whether a value is selected, when that is cheaper than building the list.                           |
+| `setSelected()`   | Stores the selected values. True when they changed.                                                 |
+| `selectionMode()` | `"single"` (default) or `"multiple"`.                                                               |
+| `activation()`    | `"automatic"` selects as the keys move; `"manual"` (default) waits for Enter or Space.              |
+| `orientation()`   | `"vertical"` (default), `"horizontal"`, or `"both"`.                                                |
+| `loop()`          | Whether moving past an end wraps. False unless set.                                                 |
+| `selection`       | Builds the selection, such as `createSelection`. Nothing selects when unset.                        |
+| `typeahead`       | Builds the typeahead's memory, such as `createTypeaheadState`. Typed letters do nothing when unset. |
+| `spaceSelects()`  | Whether Space picks. True unless set.                                                               |
+| `selectAll()`     | Whether Ctrl+A toggles every enabled item in multiple mode. True unless set.                        |
+| `disabled()`      | Whether the list takes nothing. False unless set.                                                   |
+| `anchor()`        | What the view keeps in place as rows change. `"top"` unless set.                                    |
+| `wheelAsArrows()` | Whether the wheel moves the highlight instead of the view. False unless set.                        |
+| `onItemPress()`   | Runs before selection on Enter, Space, or a click that the component handles itself.                |
+| `onEnter()`       | Runs before selection on Enter, such as a submit. True when it took the key.                        |
+| `onKey()`         | Runs a key before navigation, such as Left and Right in a tree. True when it took it.               |
+| `multipleClick()` | `"replace"` (default) or `"toggle"` for a plain click in multiple mode.                             |
 
 ## What it returns
 
 | Member                                   | What it does                                                                                                                          |
 | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| `collection`                             | The collection it reads.                                                                                                              |
+| `source`                                 | The rows it reads.                                                                                                                    |
 | `selection`                              | The `createSelection` it composes when given, for `selectOnly`, `toggle`, `extendTo`, `selectAll`, `toggleAll`; null when it was not. |
-| `scroll`                                 | The `createScroll` it composes.                                                                                                       |
+| `view`                                   | The first row in view, for a caller that draws a gutter beside the list.                                                              |
+| `offset()`                               | The first row in view.                                                                                                                |
+| `reveal()`                               | Scrolls the highlight into view at the next `settle`.                                                                                 |
 | `current()`                              | The highlighted item, the selected one, or the first enabled item.                                                                    |
 | `highlight()`                            | Moves the highlight to an enabled item.                                                                                               |
 | `select()`                               | Selects one item and drops the rest, when given a selection.                                                                          |
@@ -98,6 +108,21 @@ runApp({
 | `wheel(key, viewportRows, fallbackStep)` | Scrolls the view, or moves the highlight with `wheelAsArrows`.                                                                        |
 | `settle(viewportRows)`                   | Settles the view for that height and returns the first row in view.                                                                   |
 
+## Parts
+
+A component that needs less than the whole engine composes the same parts `createList` does:
+
+| Part              | What it does                                                                                |
+| ----------------- | ------------------------------------------------------------------------------------------- |
+| `listResolved()`  | The highlighted row, resolved to a row that is drawn, or empty.                             |
+| `listCurrent()`   | The highlighted row, the selected one, or the first enabled row.                            |
+| `listKeys()`      | The arrows, Home and End, the page keys, typed letters, and Enter or Space, over a source.  |
+| `listSettle()`    | The first row in view for a height, keeping the anchor and following the highlight.         |
+| `listWheel()`     | What a wheel report does: scrolls the view, or becomes the arrow keys with `wheelAsArrows`. |
+| `listHighlight()` | Moves the highlight to an enabled row.                                                      |
+
+`createListViewState()` is the five fields `listSettle` keeps between frames, and `createNavigationState` and `createTypeaheadState` are what `listKeys` reads.
+
 ## Built-in components
 
-`Listbox`, `Table`, `Select`, `Tree`, `RadioGroup`, and `CheckboxGroup` migrate onto `createList` in Wave 5 and Wave 6. Until then they keep their own copies of this logic.
+`Tree` draws its visible rows through `listResolved`, `listKeys`, `listSettle`, and `listWheel`, and `Table` reads its rows the same way. `Listbox`, `Select`, `RadioGroup`, and `CheckboxGroup` keep their own copies of this logic until their own change lands, and `Dialog` moves onto `createDismiss` and `createFocusTrap` next.

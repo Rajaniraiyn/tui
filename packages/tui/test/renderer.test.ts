@@ -5,6 +5,7 @@ import {
   colorDepthOf,
   createCamera,
   createCells,
+  createMarkdown,
   createRenderer,
   createSprite,
   createStyles,
@@ -43,47 +44,54 @@ test("the cursor's shape is written when it changes, and given back on leave", (
   const renderer = createRenderer(createStyles())
   const cells = createCells(10, 3)
   write(cells, 0, 0, "hi")
+  const cursor = { x: 2, y: 0, shape: "bar" as const }
+  assert.match(text(renderer.shapeBytes(cursor)), /\x1b\[5 q/, "a bar is DECSCUSR 5")
+  assert.equal(text(renderer.shapeBytes(cursor)), "", "an unchanged shape writes nothing")
   assert.match(
-    text(renderer.render(cells, { x: 2, y: 0, shape: "bar" })),
-    /\x1b\[5 q/,
-    "a bar is DECSCUSR 5",
-  )
-  assert.doesNotMatch(
-    text(renderer.render(cells, { x: 2, y: 0, shape: "bar" })),
-    /\x1b\[[0-9]+ q/,
-    "an unchanged shape writes nothing",
-  )
-  assert.match(
-    text(renderer.render(cells, { x: 2, y: 0, shape: "block", blink: false })),
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "block", blink: false })),
     /\x1b\[2 q/,
     "a steady block is DECSCUSR 2",
   )
   assert.match(
-    text(renderer.render(cells, { x: 2, y: 0 })),
+    text(renderer.shapeBytes({ x: 2, y: 0 })),
     /\x1b\[0 q/,
     "a shape the view stopped asking for goes back",
   )
   assert.match(
-    text(renderer.render(cells, { x: 2, y: 0, shape: "underline" })),
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })),
     /\x1b\[3 q/,
     "an underline is DECSCUSR 3",
   )
+  assert.doesNotMatch(
+    text(renderer.render(cells, { x: 2, y: 0, shape: "underline" })),
+    /\x1b\[[0-9]+ q/,
+    "a frame's own bytes carry no shape",
+  )
   assert.match(text(renderer.leave()), /\x1b\[0 q/, "leaving gives the shape back")
+})
+
+test("the shape's bytes are intact after the frame that follows them", () => {
+  const renderer = createRenderer(createStyles())
+  const cells = createCells(10, 3)
+  write(cells, 0, 0, "hi")
+  const cursor = { x: 2, y: 0, shape: "bar" as const }
+  const shape = renderer.shapeBytes(cursor)
+  renderer.render(cells, cursor)
+  assert.equal(text(shape), "\x1b[5 q", "a frame reuses its own buffer, never the shape's")
+  const first = renderer.shapeBytes({ x: 2, y: 0, shape: "underline" })
+  renderer.shapeBytes({ x: 2, y: 0, shape: "block" })
+  assert.equal(text(first), "\x1b[3 q", "a later change leaves the bytes before it alone")
 })
 
 test("a hidden cursor keeps its shape for when it shows again", () => {
   const renderer = createRenderer(createStyles())
   const cells = createCells(10, 3)
   write(cells, 0, 0, "hi")
-  assert.match(text(renderer.render(cells, { x: 2, y: 0, shape: "bar" })), /\x1b\[5 q/)
-  assert.doesNotMatch(
-    text(renderer.render(cells, null)),
-    /\x1b\[[0-9]+ q/,
-    "a hidden cursor writes no shape",
-  )
-  assert.doesNotMatch(
-    text(renderer.render(cells, { x: 2, y: 0, shape: "bar" })),
-    /\x1b\[[0-9]+ q/,
+  assert.match(text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })), /\x1b\[5 q/)
+  assert.equal(text(renderer.shapeBytes(null)), "", "a hidden cursor writes no shape")
+  assert.equal(
+    text(renderer.shapeBytes({ x: 2, y: 0, shape: "bar" })),
+    "",
     "the bar is still the shape it wrote",
   )
 })
@@ -92,6 +100,7 @@ test("a renderer that never set a shape writes none on leave", () => {
   const renderer = createRenderer(createStyles())
   const cells = createCells(10, 2)
   write(cells, 0, 0, "hi")
+  renderer.shapeBytes({ x: 0, y: 0 })
   renderer.render(cells, { x: 0, y: 0 })
   assert.doesNotMatch(text(renderer.leave()), /\x1b\[[0-9]+ q/)
 })
@@ -122,8 +131,46 @@ test("a changed wide character is drawn whole, and the cursor goes where asked",
   // Over the second half of 漢 and the first of 字: both are broken, and the row is redrawn.
   write(cells, 1, 0, "字")
   const output = text(renderer.render(cells, { x: 3, y: 1 }))
-  assert.match(output, /\x1b\[1;1H 字 /)
+  // The space after 字 gets a move of its own: the terminal's width for a wide cell isn't
+  // trusted.
+  assert.match(output, /\x1b\[1;1H 字\x1b\[1;4H /)
   assert.match(output, /\x1b\[2;4H\x1b\[\?25h/)
+})
+
+test("a cell after a wide one or a cluster is placed with a move, not after it", () => {
+  const renderer = createRenderer(createStyles())
+  const before = createCells(14, 1)
+  write(before, 0, 0, "xx|before")
+  renderer.render(before)
+  // A terminal may draw a wide cell or a cluster in another width than tui measured, so what
+  // follows it is placed by its column instead of after it.
+  const wide = createCells(14, 1)
+  write(wide, 0, 0, "漢|x")
+  assert.match(text(renderer.render(wide)), /\x1b\[1;1H漢\x1b\[1;3H\|x/)
+  renderer.render(before)
+  const joined = createCells(14, 1)
+  write(joined, 0, 0, "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}|third")
+  assert.match(
+    text(renderer.render(joined)),
+    /\x1b\[1;1H\u{1F468}\u200D\u{1F469}\u200D\u{1F467}\x1b\[1;3H\|third/u,
+  )
+})
+
+test("inline, a frame that ends on a wide cell counts the lines it wrapped", () => {
+  const renderer = createRenderer(createStyles(), { inline: true })
+  const cells = createCells(12, 2)
+  write(cells, 0, 0, "abc")
+  write(cells, 0, 1, "abcdef漢")
+  renderer.render(cells)
+  // The cursor is after 漢, 8 columns into the second row. At 6 columns that row takes two lines,
+  // so the frame starts two rows up: counting from a lost column would start it one row up.
+  renderer.resize(6)
+  const next = createCells(6, 2)
+  write(next, 0, 0, "new")
+  assert.match(
+    text(renderer.render(next)),
+    /^\x1b\[\?2026h\x1b\[\?25l\x1b\[2A\x1b\[1G\x1b\[0m\x1b\[J/,
+  )
 })
 
 test("inline, a frame moves only relative to where it starts, and leaves its lines when it ends", () => {
@@ -357,6 +404,29 @@ test("a cluster index with nothing behind it draws one replacement character", (
   assert.equal(screen.row(0), "acb")
 })
 
+test("a hole in the cluster list draws U+FFFD on the full, diff, and plain paths", () => {
+  const styles = createStyles()
+  const cells = createCells(4, 1)
+  setCluster(cells, 0, 0, "e\u0301")
+  setCell(cells, 1, 0, 0x62)
+  const renderer = createRenderer(styles)
+  const plain = createRenderer(styles, { plain: true })
+  const screen = createScreen(4, 1)
+  screen.write(renderer.render(cells))
+  delete cells.clusters[0]
+  screen.write(renderer.render(cells))
+  assert.equal(screen.row(0), "\ufffdb", "the diff frame draws U+FFFD")
+  assert.equal(
+    text(renderer.render(cells)),
+    "\x1b[?2026h\x1b[?25l\x1b[?2026l",
+    "a hole that stays a hole is not drawn again",
+  )
+  assert.equal(text(plain.render(cells)), "\ufffdb\n", "the plain frame draws U+FFFD")
+  const full = createScreen(4, 1)
+  full.write(createRenderer(styles).render(cells))
+  assert.equal(full.row(0), "\ufffdb", "the full frame draws U+FFFD")
+})
+
 test("randomized frames leave the screen the cells describe, at every color depth", () => {
   const lines = ["hello", "世界", "👍🏽", "e\u0301 x", "漢字 and words", "═►", "abc"]
   const clusters = ["e\u0301", "x", "n\u0303"]
@@ -416,4 +486,54 @@ test("randomized frames leave the screen the cells describe, at every color dept
     }
   }
   assert.ok(frames >= 200, `${frames} frames`)
+})
+
+test("a style table that fills leaves the caches of styles asking again", () => {
+  const styles = createStyles()
+  const markdown = createMarkdown(styles)
+  const sprite = createSprite(["x"], { x: { char: "\u2588", fg: "#ff0000" } })
+  const cells = createCells(8, 1)
+  const frame = { cells, styles, rect: { x: 0, y: 0, columns: 8, rows: 1 } } as unknown as Frame
+  const draw = () => {
+    const lines = markdown.lines("**bold** and `code`", 20)
+    drawSprite(frame, sprite, 0, 0)
+    return { bold: lines[0]?.[0]?.style ?? -1, sprite: cells.styles[0] ?? 0 }
+  }
+  const first = draw()
+  assert.equal(first.bold, styles.style({ bold: true }))
+  assert.equal(first.sprite, styles.style({ fg: "#ff0000" }))
+  const started = styles.generation()
+  // Fill the tables so every id from before them is gone.
+  for (let index = 0; index < 1_000_000 && styles.generation() === started; index++) {
+    styles.style({ fg: `#${(index & 0xffffff).toString(16).padStart(6, "0")}`, italic: true })
+  }
+  assert.ok(styles.generation() > started, "it starts a new generation when it fills")
+  const again = draw()
+  assert.equal(again.bold, styles.style({ bold: true }), "the markdown asks again")
+  assert.equal(again.sprite, styles.style({ fg: "#ff0000" }), "the sprite asks again")
+})
+
+test("a style table that fills starts over, and the next frame is drawn whole", () => {
+  const styles = createStyles()
+  const renderer = createRenderer(styles)
+  const cells = createCells(12, 1)
+  const red = styles.style({ fg: "#ff0000", bold: true })
+  write(cells, 0, 0, "hello", red)
+  renderer.render(cells)
+  const started = styles.generation()
+  assert.equal(started, 0)
+  // An app that draws content in ever-new colors: the table keeps only what it can hold.
+  for (let index = 0; index < 1_000_000 && styles.generation() === started; index++) {
+    styles.style({ fg: `#${(index & 0xffffff).toString(16).padStart(6, "0")}`, bold: true })
+  }
+  assert.ok(styles.generation() > started, "it starts a new generation when it fills")
+  assert.ok(styles.foregrounds.length < 200_000, "and holds only what it fits")
+  // The cells hold ids of the table before the one that's there now: no cell is read, and the
+  // whole screen is drawn.
+  assert.match(text(renderer.render(cells)), /\x1b\[2J/)
+  // A style asked for again is still the same style.
+  const again = styles.style({ fg: "#ff0000", bold: true })
+  assert.equal(styles.style({ fg: "#ff0000", bold: true }), again)
+  assert.notEqual(styles.style({ fg: "#0000ff", bold: true }), again)
+  assert.equal(again, styles.style({ fg: "#ff0000", bold: true }))
 })

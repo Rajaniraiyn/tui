@@ -94,6 +94,11 @@ interface AppOptions {
    */
   heldKeys?: boolean
   /**
+   * Whether a multiplexer in front of the terminal passes the graphics protocol's escapes on, as
+   * `passthroughOf` answers it: images then go out wrapped for it to pass on.
+   */
+  graphicsPassthrough?: boolean
+  /**
    * Calls `onFocusChange` when the window gets or loses the focus, as a terminal reports it while
    * the mouse is on: `true` for focus, `false` for blur. An app that shows another program's
    * screen can pass the report on to it.
@@ -167,13 +172,70 @@ const HOLD_WITHOUT_RELEASE = 500
  * environment: kitty and Ghostty do, and nothing inside tmux or screen, which don't pass it on.
  * @internal
  */
+// The terminal names that draw images with the kitty graphics protocol's placeholders.
+/** @internal */
+function imageTerm(term: string) {
+  return term === "xterm-kitty" || term === "xterm-ghostty" || term === "xterm-rex"
+}
+
+/**
+ * Whether the terminal draws images with the kitty graphics protocol's placeholders, from its
+ * environment: kitty, Ghostty and Rex do, and nothing inside tmux or screen, which don't pass it
+ * on: see `passthroughOf` for tmux.
+ * @internal
+ */
 function graphicsOf(env: Record<string, string | undefined>) {
   if (env.TMUX || (env.TERM ?? "").startsWith("screen")) {
     return false
   }
   // TERM, which each terminal sets for what it runs: TERM_PROGRAM passes on to a terminal started
-  // from another.
-  return env.TERM === "xterm-kitty" || env.TERM === "xterm-ghostty" || env.TERM === "xterm-rex"
+  // from another, and is what tells Rex apart on Windows, where it names itself xterm-256color.
+  return imageTerm(env.TERM ?? "") || env.TERM_PROGRAM === "rex"
+}
+
+// The bytes that start and end a passthrough DCS: `ESC P tmux;` and `ESC \`.
+const DCS_START = [27, 80, 116, 109, 117, 120, 59]
+const DCS_END = [27, 92]
+
+/**
+ * One piece of the graphics protocol's escapes as tmux passes them on: tmux drops an APC it
+ * doesn't know, so each escape is wrapped in a DCS of its own, with every ESC in it doubled.
+ * @internal
+ */
+function passthroughPieces(piece: Uint8Array) {
+  const pieces: Uint8Array[] = []
+  let at = 0
+  while (at + 1 < piece.length) {
+    // An escape, `ESC _ ... ESC \`, up to its end or the piece's.
+    if (piece[at] !== 27 || piece[at + 1] !== 0x5f) {
+      at++
+      continue
+    }
+    let end = at + 2
+    while (end + 1 < piece.length && !(piece[end] === 27 && piece[end + 1] === 0x5c)) {
+      end++
+    }
+    const stop = Math.min(piece.length, end + 2)
+    let escapes = 0
+    for (let index = at; index < stop; index++) {
+      if (piece[index] === 27) {
+        escapes++
+      }
+    }
+    const wrapped = new Uint8Array(DCS_START.length + stop - at + escapes + DCS_END.length)
+    wrapped.set(DCS_START, 0)
+    let to = DCS_START.length
+    for (let index = at; index < stop; index++) {
+      if (piece[index] === 27) {
+        wrapped[to++] = 27
+      }
+      wrapped[to++] = piece[index] ?? 0
+    }
+    wrapped.set(DCS_END, to)
+    pieces.push(wrapped)
+    at = stop
+  }
+  return pieces
 }
 
 // The arrow key the wheel moves a part with.
@@ -312,7 +374,8 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
   frame.focus = focus
   frame.focusComponent = focusComponent
 
-  function draw() {
+  function draw(again = false) {
+    const generation = styles.generation()
     const now = clock()
     frame.delta = frame.generation ? Math.max(0, now - frame.time) : 0
     frame.time = now
@@ -324,6 +387,11 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
     }
     // The props a controlled change made are the frame's now.
     takeControlledChange()
+    // A table of styles that filled while the view drew starts over, and the cells drawn before
+    // it hold ids it no longer has: the frame is drawn again, once, from what's in it now.
+    if (!again && styles.generation() !== generation) {
+      draw(true)
+    }
   }
 
   // Why the focus last moved, for the next `onFocus` and `onBlur`.
@@ -455,6 +523,7 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
     clear(cells)
     frame.focusables.length = 0
     frame.seen.clear()
+    frame.suffixes.clear()
     frame.generation++
     frame.cursor = null
     frame.trapDepth = 0
@@ -1067,9 +1136,21 @@ function runApp(options: AppOptions) {
         // but not yet placed.
         terminal.write(SYNC_START)
         for (const piece of graphics) {
-          terminal.write(piece)
+          if (passthrough) {
+            for (const wrapped of passthroughPieces(piece)) {
+              terminal.write(wrapped)
+            }
+          } else {
+            terminal.write(piece)
+          }
         }
         graphics.length = 0
+      }
+    }
+    if (!plain) {
+      const shape = renderer.shapeBytes(loop.frame.cursor)
+      if (shape.length) {
+        terminal.write(shape)
       }
     }
     const bytes = renderer.render(loop.frame.cells, loop.frame.cursor)
@@ -1233,10 +1314,13 @@ function runApp(options: AppOptions) {
   loop.frame.copy = (value: string) => {
     terminal?.copy(value)
   }
-  // Unicode placeholders need true color, which carries an image's id.
+  // Unicode placeholders need true color, which carries an image's id. Through a multiplexer
+  // they reach the terminal only in passthrough escapes, which it passes on when its caller
+  // found that it does.
+  const passthrough = !plain && options.graphicsPassthrough === true
   loop.frame.graphics =
     !plain &&
-    graphicsOf(process.env) &&
+    (graphicsOf(process.env) || passthrough) &&
     (options.colors ?? colorDepthOf(process.env)) === "truecolor"
   /** A key no part and no app callback took: the app's own shortcuts. */
   function unhandled(item: Key) {
@@ -1537,4 +1621,13 @@ function createTestApp(
   }
 }
 
-export { type AppAgent, type AppOptions, createTestApp, graphicsOf, runApp, type TestCell }
+export {
+  type AppAgent,
+  type AppOptions,
+  createTestApp,
+  graphicsOf,
+  imageTerm,
+  passthroughPieces,
+  runApp,
+  type TestCell,
+}
