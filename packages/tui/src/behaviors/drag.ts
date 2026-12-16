@@ -39,9 +39,9 @@ interface DragOptions {
 /**
  * A pointer drag over the whole frame, built on pointer capture: a press starts it, the pointer
  * keeps reporting after it leaves the part, and release or Escape ends it. A modal that opens
- * over the part cancels the drag via `onEnd` (or abandons it without `onEnd` when opened by an
- * agent step whose policy doesn't reach the owner). It reuses one sample
- * object, so a move allocates nothing, and calls the caller's callbacks only.
+ * over the part cancels the drag via `onEnd`; an agent step whose policy doesn't reach the owner
+ * ends it without a callback and the drag forgets itself. It reuses one sample object, so a move
+ * allocates nothing, and calls the caller's callbacks only.
  * @experimental
  */
 function createDrag(options: DragOptions) {
@@ -52,6 +52,7 @@ function createDrag(options: DragOptions) {
   let active = false
   let started = false
   let activeFrame: Frame | null = null
+  let ownKey: ((key: Key) => number) | null = null
   let lastX = 0
   let lastY = 0
 
@@ -79,19 +80,27 @@ function createDrag(options: DragOptions) {
       return
     }
     active = false
+    const frame = activeFrame
+    const own = ownKey
+    activeFrame = null
+    ownKey = null
     if (started) {
       started = false
       options.onEnd?.(target, canceled)
     }
-    activeFrame?.releasePointer?.()
-    activeFrame = null
+    if (own === null || frame?.captureKey === own) {
+      frame?.releasePointer?.()
+    }
   }
 
-  /** Forgets an unfinished drag whose capture the frame ended, keeping what it moved. */
-  function abandon() {
-    active = false
-    started = false
-    activeFrame = null
+  /** Forgets a drag whose capture the frame ended without a callback. */
+  function sync() {
+    if (active && ownKey !== null && activeFrame?.captureKey !== ownKey) {
+      active = false
+      started = false
+      activeFrame = null
+      ownKey = null
+    }
   }
 
   function update(target: DragSample, key: Key, x: number, y: number) {
@@ -129,6 +138,7 @@ function createDrag(options: DragOptions) {
   }
 
   function mouse(key: Key, frame: Frame) {
+    sync()
     const report = key.mouse
     if (!report) {
       return false
@@ -172,9 +182,9 @@ function createDrag(options: DragOptions) {
         {
           cancelOnEscape: options.cancelOnEscape === true,
           onCancel: () => finish(target, true),
-          onRelease: abandon,
         },
       )
+      ownKey = frame.captureKey
       if (started && options.onStart?.(target) === false) {
         finish(target, true)
       }
@@ -187,9 +197,15 @@ function createDrag(options: DragOptions) {
     /** Pass to a slot's `mouse` handler. Takes a press and the reports that follow it. */
     mouse,
     /** Whether a drag is active. */
-    isDragging: () => active,
+    isDragging: () => {
+      sync()
+      return active
+    },
     /** Ends an active drag as canceled. */
-    cancel: () => finish(sample, true),
+    cancel: () => {
+      sync()
+      finish(sample, true)
+    },
   }
 }
 

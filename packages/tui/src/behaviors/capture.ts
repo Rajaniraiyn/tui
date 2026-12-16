@@ -8,8 +8,8 @@ import type { Key } from "../terminal/keys.ts"
  * report and returns whether it took it; the capture ends after the release reaches it.
  * Losing the terminal's focus ends it, and with `cancelOnEscape` Escape ends it before an
  * open dialog or the app sees the key. `onCancel` runs for either and when a modal opens over the
- * part; when a modal opens during an agent step whose policy doesn't reach the capture owner,
- * `onRelease` runs instead of `onCancel`.
+ * part, unless an agent step's policy doesn't reach the capture owner: then it ends with no
+ * callback.
  * @experimental
  */
 function startCapture(
@@ -19,7 +19,6 @@ function startCapture(
 ): void {
   const root = frame.pointerRoot
   const onCancel = options?.onCancel
-  const onRelease = options?.onRelease
   const cancelOnEscape = options?.cancelOnEscape === true
   let active = true
   /** Whether an agent step may reach the component that owns the capture. */
@@ -30,16 +29,14 @@ function startCapture(
   const cancel = () => {
     const mayCancel = allowed()
     active = false
-    endCapture(frame)
+    if (frame.captureKey === captureKey) {
+      endCapture(frame)
+    }
     if (mayCancel) {
       onCancel?.()
-    } else {
-      onRelease?.()
     }
   }
-  frame.captureTrap = frame.pointerTrap
-  frame.cancelPointer = cancel
-  frame.captureKey = (key) => {
+  const captureKey = (key: Key) => {
     if (!active) {
       return 0
     }
@@ -52,7 +49,9 @@ function startCapture(
         const handled = handler(key)
         if (action === "release") {
           active = false
-          endCapture(frame)
+          if (frame.captureKey === captureKey) {
+            endCapture(frame)
+          }
         }
         return handled ? 1 : 3
       }
@@ -66,6 +65,9 @@ function startCapture(
     }
     return 0
   }
+  frame.captureTrap = frame.pointerTrap
+  frame.cancelPointer = cancel
+  frame.captureKey = captureKey
 }
 
 /** Ends the frame's capture, forgetting the trap it was drawn in. */

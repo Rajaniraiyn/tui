@@ -3,6 +3,7 @@ import { test } from "node:test"
 import { agentTools, createAgent } from "../src/agent/agent.ts"
 import {
   Button,
+  capturePointer,
   type ChangeSource,
   createDrag,
   createTestApp,
@@ -1267,22 +1268,21 @@ const dragAt = (x: number, y: number) => `\x1b[<32;${x + 1};${y + 1}M`
 /** A drag that keeps what it moved, and rolls it back only when its own cancel ends it. */
 function dragUnderDialog() {
   const state = { size: 10, open: false, ended: 0 }
+  const drag = createDrag({
+    onMove: (sample) => {
+      state.size += sample.stepX
+    },
+    onEnd: (_sample, canceled) => {
+      state.ended++
+      if (canceled) {
+        state.size = 10
+      }
+    },
+  })
   const Box = definePrimitive({
     name: "dragbox",
     state: () => ({}),
-    api: () => ({
-      drag: createDrag({
-        onMove: (sample) => {
-          state.size += sample.stepX
-        },
-        onEnd: (_sample, canceled) => {
-          state.ended++
-          if (canceled) {
-            state.size = 10
-          }
-        },
-      }),
-    }),
+    api: () => ({ drag }),
     slots: (slot, Root) => {
       const Content = slot("content", {
         focusable: true,
@@ -1309,15 +1309,60 @@ function dragUnderDialog() {
   })
   app.input(pressAt(3, 0))
   app.input(dragAt(6, 0))
-  return { app, state }
+  return { app, state, drag }
 }
 
+test("a denied capture owner gets no callback when a modal opens over it", () => {
+  let canceled = 0
+  const state = { open: false }
+  const Scrub = definePrimitive({
+    name: "capturebox",
+    state: () => ({}),
+    api: () => ({}),
+    slots: (slot, Root) => ({
+      Root,
+      Content: slot("content", {
+        focusable: true,
+        mouse: (key, part) => {
+          if (key.mouse?.action !== "press") {
+            return false
+          }
+          capturePointer(part.frame, () => true, { onCancel: () => canceled++ })
+          return true
+        },
+      }),
+    }),
+  })
+  const app = createTestApp({
+    mouse: true,
+    columns: 20,
+    rows: 6,
+    view: (frame) => {
+      Scrub.Root(frame, { id: "scrub" }, (root) => Scrub.Content(root, frame.rect))
+      Dialog.Root(
+        frame,
+        { id: "dialog", open: state.open, onOpenChange: (open) => (state.open = open) },
+        (dialog) => Dialog.Content(dialog, { x: 2, y: 2, columns: 16, rows: 3 }),
+      )
+    },
+  })
+  app.input(pressAt(3, 0))
+  assert.notEqual(app.frame.captureKey, null, "the press took the capture")
+  const agent = createAgent(app, { allow: (action) => action.ref !== "scrub" })
+  assert.equal(agent.act({ steps: [{ ref: "dialog", action: "open", args: [] }] }).ok, true)
+  assert.equal(app.frame.captureKey, null, "the modal ends the capture")
+  assert.equal(canceled, 0, "the denied owner's onCancel never ran")
+})
+
 test("an allowed dialog action ends a denied drag without its onEnd, and the next press starts one", () => {
-  const { app, state } = dragUnderDialog()
+  const { app, state, drag } = dragUnderDialog()
   const agent = createAgent(app, { allow: (action) => action.ref !== "box" })
   assert.equal(agent.act({ steps: [{ ref: "dialog", action: "open", args: [] }] }).ok, true)
   assert.equal(app.frame.captureKey, null, "the capture ends so the dialog takes the pointer")
   assert.equal(state.ended, 0, "the denied drag's onEnd never ran")
+  assert.equal(drag.isDragging(), false, "the denied drag forgets itself")
+  drag.cancel()
+  assert.equal(state.ended, 0, "canceling an abandoned drag does nothing")
   assert.equal(state.size, 13, "nothing rolled its drag back")
   state.open = false
   app.frame.redraw()
@@ -1328,7 +1373,7 @@ test("an allowed dialog action ends a denied drag without its onEnd, and the nex
 })
 
 test("a key a trigger presses ends a denied drag without its onEnd", () => {
-  const { app, state } = dragUnderDialog()
+  const { app, state, drag } = dragUnderDialog()
   const agent = createAgent(app, { allow: (action) => action.ref !== "box" })
   assert.equal(
     agent.act({ steps: [{ ref: "trigger", action: "press", args: ["enter"] }] }).ok,
@@ -1337,6 +1382,7 @@ test("a key a trigger presses ends a denied drag without its onEnd", () => {
   assert.equal(state.open, true, "the trigger opened the dialog")
   assert.equal(app.frame.captureKey, null, "the capture ends so the dialog takes the pointer")
   assert.equal(state.ended, 0, "the denied drag's onEnd never ran")
+  assert.equal(drag.isDragging(), false, "the denied drag forgets itself")
 })
 
 test("a step the policy allows ends the drag as its own cancel asks", () => {

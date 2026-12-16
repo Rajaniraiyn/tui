@@ -35,6 +35,9 @@ const DEFAULT_COLOR = -1
 const RGB = 0x1000000
 // A style id with this bit has its two colors in it, 5 bits a channel: see `rgb`.
 const PACKED = 0x80000000
+// The most styles a table keeps: an app that draws content in ever-new colors, like truecolor
+// text that never repeats, would otherwise grow it for as long as it runs.
+const MOST_STYLES = 1 << 16
 
 /** A color of 5 bits a channel, `0bRRRRRGGGGGBBBBB`, as `0xrrggbb`. */
 function unpack(value: number) {
@@ -131,6 +134,22 @@ function createStyles() {
   const linkUrls: string[] = [""]
   // The ids, in a table for each set of attributes, by the two colors.
   const tables: Map<number, number>[] = [new Map([[0, 0]])]
+  // Counts the tables started over: every id from before one is a style of another table.
+  let generation = 0
+
+  /** Starts the tables over, with only the terminal's default style in them. */
+  function reset() {
+    foregrounds.length = 1
+    backgrounds.length = 1
+    attributes.length = 1
+    links.length = 1
+    linkIds.clear()
+    linkIds.set("", 0)
+    linkUrls.length = 1
+    tables.length = 0
+    tables.push(new Map([[0, 0]]))
+    generation++
+  }
 
   function linkOf(url: string | undefined) {
     if (!url) {
@@ -177,6 +196,12 @@ function createStyles() {
   }
 
   function style(input: StyleInput) {
+    // A full table starts over: an app that asks for a style for every color it shows would grow
+    // it without end. Every id from before the start is gone, and `generation` says so. The
+    // start comes first, so the link this style is given is one of the table it lands in.
+    if (foregrounds.length >= MOST_STYLES) {
+      reset()
+    }
     const attrs =
       (input.bold ? BOLD : 0) |
       (input.dim ? DIM : 0) |
@@ -192,6 +217,9 @@ function createStyles() {
    * what a canvas draws each cell with, without a style to read.
    */
   function colors(fg: number, bg: number) {
+    if (foregrounds.length >= MOST_STYLES) {
+      reset()
+    }
     return idOf(
       fg < 0 ? DEFAULT_COLOR : RGB | (fg & 0xffffff),
       bg < 0 ? DEFAULT_COLOR : RGB | (bg & 0xffffff),
@@ -199,7 +227,18 @@ function createStyles() {
     )
   }
 
-  return { attributes, backgrounds, colors, foregrounds, links, rgb, style }
+  return {
+    attributes,
+    backgrounds,
+    colors,
+    foregrounds,
+    // Counts the times the tables started over, as they do when they fill: ids from before a
+    // start are gone.
+    generation: () => generation,
+    links,
+    rgb,
+    style,
+  }
 }
 
 /** @experimental */

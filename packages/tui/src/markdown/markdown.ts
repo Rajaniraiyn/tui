@@ -570,10 +570,32 @@ function addressAt(source: string, start: number, hasClose: boolean) {
   return { url: unescaped(value), end }
 }
 
+/** Where a paragraph's inline scan has looked for a link's `]`, and what it found. */
+interface LabelScan {
+  /** The index the search for a `]` started at. */
+  from: number
+  /** The first `]` at or after it, or -1 when there is none. */
+  label: number
+}
+
+/**
+ * The first `]` at or after `open + 1`, from the search the brackets before it already made: a run
+ * of brackets shares one answer, so it is found once rather than once a bracket.
+ */
+function labelIn(scan: LabelScan, source: string, open: number) {
+  const from = open + 1
+  if (from > scan.from) {
+    const found = source.indexOf("]", from)
+    scan.from = found < 0 ? source.length : found
+    scan.label = found
+  }
+  return scan.label >= from ? scan.label : -1
+}
+
 /** A link at `open`, a `[`: its text, its address, and the index of the `)` that ends it. */
-function linkAt(source: string, open: number, hasClose: boolean) {
+function linkAt(source: string, open: number, hasClose: boolean, scan: LabelScan) {
   // The text runs to the first `]`, and only a `(` right after it makes the link.
-  const label = source.indexOf("]", open + 1)
+  const label = labelIn(scan, source, open)
   if (label < 0 || source[label + 1] !== "(") {
     return null
   }
@@ -641,6 +663,8 @@ function inline(source: string, flags: number, out: Piece[]) {
   let underTwo = 0
   let underThree = 0
   let tildeTwo = 0
+  // Where the search for a link's `]` got to, shared by the brackets of this pass.
+  const labels: LabelScan = { from: 0, label: -1 }
 
   /**
    * Where `char` repeated `run` times closes first at or after `from`, or -1: a closer follows
@@ -757,7 +781,7 @@ function inline(source: string, flags: number, out: Piece[]) {
       continue
     }
     if (char === "[" || (char === "!" && source[index + 1] === "[")) {
-      const link = linkAt(source, char === "[" ? index : index + 1, hasClose)
+      const link = linkAt(source, char === "[" ? index : index + 1, hasClose, labels)
       if (link) {
         flush()
         emitLink(link, flags, out)
@@ -908,9 +932,28 @@ function createMarkdown(
   const ids: number[] = []
   const inputs: StyleInput[] = []
   const cache = new Map<string, Line[]>()
+  // The generation of the style tables the ids and the laid-out lines came from: tables that fill
+  // start over, and every id from before the start is a style of another table.
+  let styledGeneration = -1
+
+  /** Drops the ids and the laid-out lines, which are of the tables that were there before. */
+  function forgetStyles() {
+    styledGeneration = styles.generation()
+    ids.length = 0
+    inputs.length = 0
+    cache.clear()
+  }
+
+  /** Drops them when the style tables started over since they were read. */
+  function readStyles() {
+    if (styles.generation() !== styledGeneration) {
+      forgetStyles()
+    }
+  }
 
   /** A piece's style: its flags', and its link, clickable where the terminal can. */
   function styleOf(flags: number, url: string | undefined = undefined) {
+    readStyles()
     const known = ids[flags]
     if (known !== undefined) {
       return url ? styles.style(mergeStyles(inputs[flags] ?? {}, { link: url })) : known
@@ -1439,15 +1482,28 @@ function createMarkdown(
     return out
   }
 
+  /** One layout of `source`, `columns` wide. */
+  function layoutOf(source: string, columns: number) {
+    return blocks(source.replace(/\r\n?/g, "\n").split("\n"), Math.max(4, columns), 0)
+  }
+
   return {
     /** The rows `source` takes `columns` wide. Laid out once for each source and width. */
     lines: (source: string, columns: number) => {
+      readStyles()
       const key = `${columns}\n${source}`
       const known = cache.get(key)
       if (known) {
         return known
       }
-      const lines = blocks(source.replace(/\r\n?/g, "\n").split("\n"), Math.max(4, columns), 0)
+      const started = styles.generation()
+      let lines = layoutOf(source, columns)
+      // Text that fills the table while it is laid out holds ids from before the start for its
+      // first spans: laid out again, against the table that's there now, so no row mixes two.
+      if (styles.generation() !== started) {
+        forgetStyles()
+        lines = layoutOf(source, columns)
+      }
       // Old layouts go once there are many: after a resize, every message is laid out again.
       if (cache.size >= 2000) {
         cache.clear()
