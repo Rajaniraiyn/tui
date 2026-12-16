@@ -24,6 +24,7 @@ import {
 } from "../src/cli/scriptc.ts"
 import {
   cacheRoot,
+  downloadPackage,
   entryPath,
   extractTarball,
   integrityOf,
@@ -262,6 +263,83 @@ test("a tarball that leaves its package behind is refused", () => {
     /outside its package/,
   )
   assert.equal(existsSync(join(root, "escaped")), false)
+})
+
+test("an entry name Windows would read as a parent directory is refused", () => {
+  const destination = join(root, "windows-escape")
+  for (const name of [
+    "package/../escaped",
+    "package/../",
+    "package/.. /escaped",
+    "package/.../escaped",
+    "package/. /escaped",
+    "package/./escaped",
+  ]) {
+    assert.throws(() => entryPath(destination, name), /outside its package/, name)
+  }
+  assert.throws(
+    () => extractTarball(tarball([{ name: "package/... /escaped", body: "no\n" }]), destination),
+    /outside its package/,
+  )
+  assert.equal(existsSync(join(root, "windows-escape")), false)
+})
+
+test("a package name that carries a path of its own is refused", async () => {
+  const staging = join(root, "names", "staging")
+  mkdirSync(staging, { recursive: true })
+  const parent = "@scriptc/cli-linux-x64-gnu"
+  const packed = tarball([
+    { name: "package/package.json", body: `{"name": "${parent}", "version": "1.0.0"}\n` },
+  ])
+  const cases = ["../escape", "@evil/../escape", "@evil/../../escape", "..", "a/b/c"]
+  await Promise.all(
+    cases.map(async (name) => {
+      const { registry } = fakeRegistry({
+        [`${parent}@1.0.0`]: {
+          metadata: metadata(parent, "1.0.0", packed, { [name]: "1.0.0" }),
+          tarball: packed,
+        },
+      })
+      await assert.rejects(
+        () => downloadPackage(registry, { name: parent, version: "1.0.0" }, staging, 0),
+        /not a package name/,
+        name,
+      )
+    }),
+  )
+  assert.equal(existsSync(join(root, "names", "escape")), false)
+})
+
+test("a version that is not exact is refused before it becomes a directory", async () => {
+  const project = join(root, "version-project")
+  const scriptc = join(project, "node_modules", "scriptc")
+  mkdirSync(scriptc, { recursive: true })
+  writeFileSync(
+    join(scriptc, "package.json"),
+    '{"name": "scriptc", "version": "0.6.0", "bin": {"scriptc": "launcher.mjs"}}\n',
+  )
+  writeFileSync(join(scriptc, "launcher.mjs"), "// the real launcher\n")
+  const cache = join(root, "version-cache")
+  const { registry } = fakeRegistry({})
+  const versions = ["../../escaped", "0.6.0 || 0.7.0", "latest", "0.6.0/../.."]
+  await Promise.all(
+    versions.map(async (version) => {
+      await assert.rejects(
+        () =>
+          provisionToolchain({
+            scriptcDirectory: scriptc,
+            packageName: "@scriptc/cli-linux-x64-gnu",
+            version,
+            env: { PATH: "", XDG_CACHE_HOME: cache },
+            registry,
+          }),
+        /not a package name and version/,
+        version,
+      )
+    }),
+  )
+  assert.equal(existsSync(join(root, "escaped")), false)
+  assert.equal(existsSync(join(cache, "tui")), false)
 })
 
 test("a missing platform package is downloaded once, then reused", async () => {

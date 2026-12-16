@@ -20,6 +20,10 @@ const BLOCK = 512
 // The scriptc files a cache copy needs: its manifest, its launcher, and what the launcher imports.
 const SCRIPTC_FILES = ["package.json", "launcher.mjs", "scripts"]
 
+// A published version, exact: a name and version become a URL and a directory, so neither may
+// carry a path, a query, or a range of its own.
+const PUBLISHED_VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/
+
 /** The npm registry: one version's metadata, and its packed tarball. @internal */
 type Registry = {
   metadata: (name: string, version: string) => Promise<unknown>
@@ -177,6 +181,14 @@ function isInside(root: string, path: string) {
 }
 
 /**
+ * Whether a name segment means the directory above it. Windows drops trailing dots and spaces
+ * from a name, which makes "..", "...", and ".. " the same parent there.
+ */
+function climbsOut(segment: string) {
+  return /^[. ]+$/.test(segment)
+}
+
+/**
  * Where an archive entry lands, or null for the archive's root directory. A name that is absolute
  * or climbs out of the destination is refused, as is a link that points out of it.
  * @internal
@@ -190,7 +202,7 @@ function entryPath(destination: string, name: string, linkname?: string) {
   if (segments.length === 0) {
     return null
   }
-  if (name.startsWith("/") || segments.includes("..")) {
+  if (name.startsWith("/") || segments.some(climbsOut)) {
     throw new Error(`the tarball has an entry outside its package: ${name}`)
   }
   const path = resolve(root, ...segments)
@@ -282,8 +294,38 @@ function npmRegistry(): Registry {
   }
 }
 
+/**
+ * Whether a name is one npm publishes: one segment, or a scope and a name. A name becomes a path
+ * and a URL, so one that carries a path of its own is refused.
+ * @internal
+ */
+function isPackageName(name: string) {
+  const parts = name.split("/")
+  if (parts.length > 2 || (parts.length === 2 && !parts[0].startsWith("@"))) {
+    return false
+  }
+  return parts.every((part) => {
+    const body = part.startsWith("@") ? part.slice(1) : part
+    return /^[0-9A-Za-z._-]+$/.test(body) && !/^\.+$/.test(body)
+  })
+}
+
+/**
+ * Refuses a name and version that are not ones the registry publishes. Both are used as a
+ * directory name, so a version that climbs out of the cache would land files anywhere.
+ * @internal
+ */
+function checkPublished(name: string, version: string) {
+  if (!isPackageName(name) || !PUBLISHED_VERSION.test(version)) {
+    throw new Error(
+      `${JSON.stringify(name)}@${JSON.stringify(version)} is not a package name and version tui downloads`,
+    )
+  }
+}
+
 /** The dependencies and hash a registry version record declares, checked against the request. */
 function published(metadata: unknown, request: PackageRequest) {
+  checkPublished(request.name, request.version)
   const record = metadata as { name?: unknown; version?: unknown; dependencies?: unknown } | null
   if (record?.name !== request.name || record.version !== request.version) {
     throw new Error(
@@ -294,6 +336,11 @@ function published(metadata: unknown, request: PackageRequest) {
   const declared = record.dependencies
   if (declared && typeof declared === "object") {
     for (const [name, range] of Object.entries(declared as Record<string, unknown>)) {
+      if (!isPackageName(name)) {
+        throw new Error(
+          `${request.name}@${request.version} declares ${JSON.stringify(name)} as a dependency, which is not a package name`,
+        )
+      }
       if (typeof range !== "string" || !/^\d+\.\d+\.\d+$/.test(range)) {
         throw new Error(
           `${request.name}@${request.version} depends on ${name}@${String(range)}, which is not an exact version`,
@@ -368,6 +415,7 @@ async function provisionToolchain(options: {
   onDownload?: () => void
 }) {
   const root = cacheRoot(options.env)
+  checkPublished(options.packageName, options.version)
   const directory = join(root, `${options.packageName.replace(/\//g, "+")}@${options.version}`)
   const launcher = join(directory, "node_modules", "scriptc", "launcher.mjs")
   if (existsSync(launcher)) {
