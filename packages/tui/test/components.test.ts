@@ -155,6 +155,47 @@ test("a listbox reads a middle value changed in place on the next arrow", () => 
   assert.equal(highlighted, "changed")
 })
 
+test("a listbox keeps its hint as items move, and when its owner refuses the keys", () => {
+  let reads = 0
+  const items = Array.from({ length: 2000 }, (_, index) => ({
+    get value() {
+      reads++
+      return `item-${index}`
+    },
+    label: `Item ${index}`,
+  }))
+  let chosen = "item-1000"
+  let state: { highlightIndex: number } | undefined
+  const app = createTestApp({
+    columns: 20,
+    rows: 3,
+    view: (frame) =>
+      Listbox.Root(frame, { items, highlighted: chosen }, (root) => {
+        state = root.state
+        Listbox.Content(root, frame.rect)
+      }),
+  })
+  assert.deepEqual(app.screen(), [" Item 998", " Item 999", " Item 1000"])
+  reads = 0
+  app.frame.redraw()
+  app.settle()
+  assert.ok(reads < 50, "a draw off the hint reads the rows near it, not the list")
+  app.press("down")
+  assert.deepEqual(app.screen(), [" Item 998", " Item 999", " Item 1000"])
+  assert.equal(state?.highlightIndex, 1000, "a refused key leaves the hint on the highlight")
+  const moved = items[1000]!
+  items.splice(1000, 1)
+  items.unshift(moved)
+  app.frame.redraw()
+  app.settle()
+  assert.deepEqual(app.screen(), [" Item 1000", " Item 0", " Item 1"])
+  assert.equal(state?.highlightIndex, 0, "the hint follows the item a reorder moved")
+  chosen = "item-0"
+  app.frame.redraw()
+  app.settle()
+  assert.equal(state?.highlightIndex, 1, "the hint follows the item the owner picks")
+})
+
 test("a listbox reads loop from the current props", () => {
   let loop = true
   let highlighted = ""
