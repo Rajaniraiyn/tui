@@ -114,12 +114,44 @@ function clusterWidth(packed: number): NoThrow<number> {
   return packed & 3
 }
 
+function isClusterStart(text: string, at: number) {
+  if (at <= 0) {
+    return true
+  }
+  const code = text.charCodeAt(at)
+  if (code < 0x80) {
+    return true
+  }
+  if (code >= 0xd800 && code <= 0xdfff) {
+    return false
+  }
+  if (code === ZWJ || code === VS15 || code === VS16 || code === KEYCAP) {
+    return false
+  }
+  if (text.charCodeAt(at - 1) === ZWJ) {
+    return false
+  }
+  return isControl(code) || pointWidth(code, 1) !== 0
+}
+
 /**
  * `index` moved to the end of the cluster it falls in, so a cursor never sits inside a character.
  * @internal
  */
 function clusterBoundary(text: string, index: number) {
-  let at = 0
+  if (index <= 0) {
+    return 0
+  }
+  if (index >= text.length) {
+    return text.length
+  }
+  if (isClusterStart(text, index)) {
+    return index
+  }
+  let at = index - 1
+  while (at > 0 && !isClusterStart(text, at)) {
+    at--
+  }
   while (at < text.length) {
     const end = clusterEnd(clusterAt(text, at))
     if (index <= at) {

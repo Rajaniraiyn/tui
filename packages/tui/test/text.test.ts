@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { codePointWidth, truncate, widthOf, wrap } from "../src/index.ts"
+import { clusterAt, clusterEnd, codePointWidth, truncate, widthOf, wrap } from "../src/index.ts"
+import { clusterBoundary } from "../src/text/text.ts"
 
 test("widths follow Unicode: narrow, wide, zero, and ambiguous at one unless asked", () => {
   assert.equal(widthOf("hello"), 5)
@@ -61,4 +62,34 @@ test("a joined BMP pictograph is two columns wide", () => {
   assert.equal(widthOf("❤‍❤︎"), 1, "a trailing VS15 narrows it")
   assert.equal(widthOf("❤️‍\u{1F525}"), 2, "an astral join is unchanged")
   assert.deepEqual(wrap("❤‍❤x", 2), ["❤‍❤", "x"])
+})
+
+function fullBoundary(text: string, index: number) {
+  let at = 0
+  while (at < text.length) {
+    const end = clusterEnd(clusterAt(text, at))
+    if (index <= at) {
+      return at
+    }
+    if (index < end) {
+      return end
+    }
+    at = end
+  }
+  return text.length
+}
+
+test("clusterBoundary matches a full scan and stays linear", () => {
+  for (const text of ["🇺🇸🇺", "👨‍👩‍👧‍👦", "1️⃣", "©\u200d©", "e\u0301x", "a\r\nb", "\ud800x"]) {
+    for (let index = 0; index <= text.length; index++) {
+      assert.equal(clusterBoundary(text, index), fullBoundary(text, index))
+    }
+  }
+  const started = Date.now()
+  let text = ""
+  for (let index = 0; index < 40_000; index++) {
+    text += "a"
+    assert.equal(clusterBoundary(text, text.length), text.length)
+  }
+  assert.ok(Date.now() - started < 1000)
 })
