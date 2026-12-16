@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { codePointWidth, truncate, widthOf, wrap } from "../src/index.ts"
+import { clusterAt, clusterEnd, codePointWidth, truncate, widthOf, wrap } from "../src/index.ts"
+import { clusterBoundary } from "../src/text/text.ts"
 
 test("widths follow Unicode: narrow, wide, zero, and ambiguous at one unless asked", () => {
   assert.equal(widthOf("hello"), 5)
@@ -75,4 +76,34 @@ test("truncate has nothing to show without a count of columns, and keeps what fi
   }
   assert.equal(truncate("±", 3, "", 3), "±", "three columns hold it when it takes three")
   assert.equal(truncate("±", 2, "", 3), "", "three columns of character don't fit two")
+})
+
+function fullBoundary(text: string, index: number) {
+  let at = 0
+  while (at < text.length) {
+    const end = clusterEnd(clusterAt(text, at))
+    if (index <= at) {
+      return at
+    }
+    if (index < end) {
+      return end
+    }
+    at = end
+  }
+  return text.length
+}
+
+test("clusterBoundary matches a full scan and stays linear", () => {
+  for (const text of ["🇺🇸🇺", "👨‍👩‍👧‍👦", "1️⃣", "©\u200d©", "e\u0301x", "a\r\nb", "\ud800x"]) {
+    for (let index = 0; index <= text.length; index++) {
+      assert.equal(clusterBoundary(text, index), fullBoundary(text, index))
+    }
+  }
+  const started = Date.now()
+  let text = ""
+  for (let index = 0; index < 40_000; index++) {
+    text += "a"
+    assert.equal(clusterBoundary(text, text.length), text.length)
+  }
+  assert.ok(Date.now() - started < 1000)
 })

@@ -32,6 +32,22 @@ function appleLabel() {
   return "Apple"
 }
 
+function limitedInput(maxLength: number | undefined, initial = "") {
+  const state = { value: initial, api: null as { setValue: (value: string) => void } | null }
+  const app = createTestApp({
+    view: (frame: Frame) =>
+      Input.Root(
+        frame,
+        { value: state.value, maxLength, onValueChange: (value) => (state.value = value) },
+        (root) => {
+          state.api = root.api
+          Input.Field(root, frame.rect)
+        },
+      ),
+  })
+  return { app, state }
+}
+
 const fruits = [
   { value: "apple", label: "Apple" },
   { value: "banana", label: "Banana" },
@@ -259,6 +275,48 @@ test("an input's api clears its text", () => {
   app.settle()
   assert.deepEqual(app.screen(), [""])
   assert.equal(ref.api?.clear(), false)
+})
+
+test("an input's maxLength keeps whole characters, as a textarea does", () => {
+  const family = "👨‍👩‍👧‍👦"
+  const typed = limitedInput(1)
+  typed.app.type("😀")
+  assert.equal(typed.state.value, "")
+  const room = limitedInput(5)
+  room.app.type("abc")
+  room.app.input("\x1b[200~😀😀\x1b[201~")
+  assert.equal(room.state.value, "abc😀")
+  assert.doesNotMatch(room.state.value, /\p{Cs}/u)
+  for (const { maxLength, pasted } of [
+    { maxLength: 4, pasted: "🇺x" },
+    { maxLength: 4, pasted: "🇺" },
+    { maxLength: undefined, pasted: "🇺" },
+  ]) {
+    const joining = limitedInput(maxLength, "🇸")
+    joining.app.press("home")
+    joining.app.input(`\x1b[200~${pasted}\x1b[201~`)
+    assert.equal(joining.state.value, "🇺🇸", `${pasted} at ${maxLength ?? "no limit"}`)
+    assert.deepEqual(joining.app.frame.cursor, { x: 2, y: 0 })
+    joining.app.press("backspace")
+    assert.equal(joining.state.value, "")
+  }
+  const deleting = limitedInput(undefined, "🇺x🇸")
+  deleting.app.press("home")
+  deleting.app.press("right")
+  deleting.app.press("delete")
+  assert.equal(deleting.state.value, "🇺🇸")
+  assert.deepEqual(deleting.app.frame.cursor, { x: 2, y: 0 })
+  deleting.app.press("backspace")
+  assert.equal(deleting.state.value, "")
+  for (const { maxLength, given, value } of [
+    { maxLength: 10, given: family, value: "" },
+    { maxLength: 2.5, given: "abc", value: "ab" },
+  ]) {
+    const { app, state } = limitedInput(maxLength)
+    state.api?.setValue(given)
+    app.settle()
+    assert.equal(state.value, value, `${given} at ${maxLength}`)
+  }
 })
 
 test("a listbox wraps by default, and automatic activation picks as it moves", () => {
