@@ -8,7 +8,8 @@ import { jsonWriter, outputWriter } from "./text.ts"
 
 // The compiler release a new project gets pinned to, and the one this command was tested against.
 const SCRIPTC_VERSION = "0.6.0"
-// scriptc's bin is a shell stub until its install script copies the compiler in, about 455 bytes.
+// scriptc 0.5's bin is a shell stub until its install script copies the compiler in, about 455
+// bytes. scriptc 0.6 ships a launcher instead, which materializes the compiler on first use.
 const STUB_BYTES = 4096
 
 /** An error the command line prints as one `tui:` line. @internal */
@@ -57,6 +58,31 @@ function materializedBinary(directory: string) {
       return null
     }
     return binary
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The launcher a scriptc package declares as its `scriptc` bin, or null when it declares the
+ * compiler itself. scriptc 0.6 starts with no `bin/scriptc.exe`: its launcher materializes the
+ * compiler on first use, so a fresh install is started through the launcher.
+ * @internal
+ */
+function packageLauncher(directory: string) {
+  try {
+    const manifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as {
+      bin?: string | Record<string, string>
+    }
+    const declared = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.scriptc
+    if (!declared) {
+      return null
+    }
+    const launcher = resolve(directory, declared)
+    if (launcher === join(directory, "bin", "scriptc.exe") || !existsSync(launcher)) {
+      return null
+    }
+    return launcher
   } catch {
     return null
   }
@@ -183,6 +209,15 @@ function findScriptc(options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}) {
         override: false,
       }
     }
+    const launcher = packageLauncher(directory)
+    if (launcher) {
+      return {
+        command: launcher,
+        packageDirectory: directory,
+        version: packageVersion(directory),
+        override: false,
+      }
+    }
     throw new CommandError(installHint(cwd, directory))
   }
   const shim = binShim(cwd)
@@ -222,6 +257,9 @@ function commandLine(tool: Scriptc, args: readonly string[]) {
       args: ["/d", "/s", "/c", line],
       verbatim: true,
     }
+  }
+  if (/\.(mjs|cjs|js)$/i.test(tool.command)) {
+    return { command: process.execPath, args: [tool.command, ...args], verbatim: false }
   }
   return { command: tool.command, args: [...args], verbatim: false }
 }

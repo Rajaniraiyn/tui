@@ -866,6 +866,32 @@ test("an unmaterialized scriptc prints the one command that fixes it", () => {
   )
 })
 
+test("a scriptc installed with only its launcher is started through the launcher", () => {
+  const directory = join(root, "launcher-project")
+  const scriptc = join(directory, "node_modules", "scriptc")
+  mkdirSync(join(scriptc, "scripts"), { recursive: true })
+  writeFileSync(join(directory, "package.json"), '{"type": "module"}\n')
+  writeFileSync(
+    join(scriptc, "package.json"),
+    '{"name": "scriptc", "version": "0.6.0", "bin": {"scriptc": "launcher.mjs"}}\n',
+  )
+  writeFileSync(join(scriptc, "scripts", "install-native.mjs"), "export {}\n")
+  // The launcher starts with node, and materializes the compiler on its first run.
+  writeFileSync(
+    join(scriptc, "launcher.mjs"),
+    'if (process.argv[2] === "--version") {\n  console.log("0.6.0")\n}\n',
+  )
+
+  const tool = findScriptc({ cwd: directory, env: { PATH: "" } })
+  assert.equal(tool.command, join(scriptc, "launcher.mjs"))
+
+  const report = doctorReport(directory, environment({ PATH: "" }))
+  const check = report.checks.find((candidate) => candidate.name === "scriptc")
+  assert.equal(check?.ok, true, check?.detail ?? "")
+  assert.equal(report.scriptc.installed, "0.6.0")
+  assert.equal(report.scriptc.path, join(scriptc, "launcher.mjs"))
+})
+
 test("dev and test say when they arrive", () => {
   for (const name of ["dev", "test"]) {
     const result = cli([name])
@@ -932,7 +958,7 @@ function installLocal(directory: string) {
   )
   mkdirSync(join(modules, ".bin"), { recursive: true })
   symlinkSync(
-    join(repositoryRoot, "node_modules", "scriptc", "bin", "scriptc.exe"),
+    join(repositoryRoot, "node_modules", "scriptc", "launcher.mjs"),
     join(modules, ".bin", "scriptc"),
     "file",
   )

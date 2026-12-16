@@ -87,8 +87,9 @@ function installShim(directory: string) {
     "dir",
   )
   mkdirSync(join(modules, ".bin"), { recursive: true })
+  symlinkSync(join(repositoryRoot, "node_modules", "scriptc"), join(modules, "scriptc"), "dir")
   symlinkSync(
-    join(repositoryRoot, "node_modules", "scriptc", "bin", "scriptc.exe"),
+    join(repositoryRoot, "node_modules", "scriptc", "launcher.mjs"),
     join(modules, ".bin", "scriptc"),
     "file",
   )
