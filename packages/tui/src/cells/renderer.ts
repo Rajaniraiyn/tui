@@ -220,97 +220,42 @@ function lengthOf(cells: Cells, y: number) {
 }
 
 /**
- * Whether the cell at `at` is as it was in `before`: a cluster that moved in `clusters` but reads
- * the same is unchanged.
+ * Whether the row from `start` to `end` is as it was: one array at a time, so each loop is a
+ * straight compare the compiler can widen and stop at the first cell that differs.
  */
-function sameAt(next: Cells, before: Cells, at: number) {
-  if (next.styles[at] !== before.styles[at] || next.widths[at] !== before.widths[at]) {
-    return false
-  }
-  const char = next.chars[at]
-  const kept = before.chars[at]
-  if (char >= CLUSTER && kept >= CLUSTER) {
-    return next.clusters[char - CLUSTER] === before.clusters[kept - CLUSTER]
-  }
-  return char === kept
-}
-
-/** The first cell of row `start` before `end` that differs from `before`: -1 when none does. */
-function firstChanged(next: Cells, before: Cells, start: number, end: number) {
+function unchanged(next: Cells, before: Cells, start: number, end: number) {
   const chars = next.chars
   const beforeChars = before.chars
-  let first = end
   for (let at = start; at < end; at++) {
     if (chars[at] !== beforeChars[at]) {
-      first = at
-      break
+      return false
     }
   }
   const cellStyles = next.styles
   const beforeStyles = before.styles
-  for (let at = start; at < first; at++) {
+  for (let at = start; at < end; at++) {
     if (cellStyles[at] !== beforeStyles[at]) {
-      first = at
-      break
+      return false
     }
   }
   const widths = next.widths
   const beforeWidths = before.widths
-  for (let at = start; at < first; at++) {
+  for (let at = start; at < end; at++) {
     if (widths[at] !== beforeWidths[at]) {
-      first = at
-      break
+      return false
     }
   }
   const clusters = next.clusters
   const beforeClusters = before.clusters
-  for (let at = start; at < first; at++) {
-    const char = chars[at]
-    if (char >= CLUSTER && clusters[char - CLUSTER] !== beforeClusters[char - CLUSTER]) {
-      first = at
-      break
+  for (let at = start; at < end; at++) {
+    if (
+      chars[at] >= CLUSTER &&
+      clusters[chars[at] - CLUSTER] !== beforeClusters[beforeChars[at] - CLUSTER]
+    ) {
+      return false
     }
   }
-  return first === end ? -1 : first - start
-}
-
-/** The last cell of row `start`, after `first`, that differs from `before`. */
-function lastChanged(next: Cells, before: Cells, start: number, end: number, first: number) {
-  const chars = next.chars
-  const beforeChars = before.chars
-  let last = start + first
-  for (let at = end - 1; at > last; at--) {
-    if (chars[at] !== beforeChars[at]) {
-      last = at
-      break
-    }
-  }
-  const cellStyles = next.styles
-  const beforeStyles = before.styles
-  for (let at = end - 1; at > last; at--) {
-    if (cellStyles[at] !== beforeStyles[at]) {
-      last = at
-      break
-    }
-  }
-  const widths = next.widths
-  const beforeWidths = before.widths
-  for (let at = end - 1; at > last; at--) {
-    if (widths[at] !== beforeWidths[at]) {
-      last = at
-      break
-    }
-  }
-  const clusters = next.clusters
-  const beforeClusters = before.clusters
-  for (let at = end - 1; at > last; at--) {
-    const char = chars[at]
-    if (char >= CLUSTER && clusters[char - CLUSTER] !== beforeClusters[char - CLUSTER]) {
-      last = at
-      break
-    }
-  }
-  return last - start
+  return true
 }
 
 /** A cursor's shape as the DECSCUSR number a terminal takes: 1 to 6, or 0 for the terminal's own. */
@@ -541,84 +486,103 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   function row(next: Cells, y: number) {
     const columns = next.columns
     const start = y * columns
-    const widths = next.widths
+    const before = previous
+    if (before !== null && unchanged(next, before, start, start + columns)) {
+      return false
+    }
     const chars = next.chars
     const cellStyles = next.styles
+    const widths = next.widths
     const clusters = next.clusters
-    const before = previous
     const beforeChars = before === null ? chars : before.chars
     const beforeStyles = before === null ? cellStyles : before.styles
     const beforeWidths = before === null ? widths : before.widths
     const beforeClusters = before === null ? clusters : before.clusters
-    let last = columns - 1
     let x = 0
-    if (before !== null) {
-      x = firstChanged(next, before, start, start + columns)
-      if (x < 0) {
-        return false
-      }
-      last = lastChanged(next, before, start, start + columns, x)
-      if (x > 0 && widths[start + x] === 0) {
-        x--
-      }
-    }
-    while (x <= last) {
-      const at = start + x
-      const width = widths[at] | 0
-      if (width === 0) {
-        x++
-        continue
-      }
-      const char = chars[at]
-      const kept = beforeChars[at]
-      if (before === null && char === 0x20 && cellStyles[at] === 0) {
-        x++
-        continue
-      }
-      const styled = cellStyles[at] === beforeStyles[at] && width === beforeWidths[at]
-      const text =
-        char >= CLUSTER && kept >= CLUSTER
-          ? clusters[char - CLUSTER] === beforeClusters[kept - CLUSTER]
-          : char === kept
-      if (before !== null && styled && text) {
-        let ahead = 1
-        while (ahead < GAP && x + ahead <= last && sameAt(next, before, start + x + ahead)) {
-          ahead++
-        }
-        if (x + ahead > last || ahead === GAP || x !== cursorX || y !== cursorY) {
-          x += ahead
+    // Unchanged cells are skipped here, in the write walk, instead of being found first: a row's
+    // changed extent is not known without scanning for it, and on a row that changed that scan
+    // costs more than the walk it would save.
+    while (x < columns) {
+      if (before !== null) {
+        const at = start + x
+        const char = chars[at]
+        const kept = beforeChars[at]
+        if (
+          cellStyles[at] === beforeStyles[at] &&
+          widths[at] === beforeWidths[at] &&
+          (char >= CLUSTER && kept >= CLUSTER
+            ? clusters[char - CLUSTER] === beforeClusters[kept - CLUSTER]
+            : char === kept)
+        ) {
+          x++
           continue
         }
       }
-      if (x !== cursorX || y !== cursorY || !placed) {
-        moveTo(x, y)
+      if (widths[start + x] === 0 && x > 0) {
+        x--
       }
-      const id = cellStyles[at] >>> 0
-      if (id !== style) {
-        setStyle(id)
-      }
-      if (char >= CLUSTER) {
-        const entry = clusters[char - CLUSTER]
-        if (entry !== undefined) {
-          writeText(out, entry)
-        } else {
-          writeCodePoint(out, 0xfffd)
+      while (x < columns) {
+        const at = start + x
+        const width = widths[at] | 0
+        const char = chars[at]
+        if (before === null && char === 0x20 && cellStyles[at] === 0) {
+          x++
+          continue
         }
-      } else if (char > 0x1f && char < 0x7f) {
-        if (out.length + 1 > out.bytes.length) {
-          room(out, 1)
+        if (width !== 0) {
+          if (x !== cursorX || y !== cursorY || !placed) {
+            moveTo(x, y)
+          }
+          const id = cellStyles[at] >>> 0
+          if (id !== style) {
+            setStyle(id)
+          }
+          if (char >= CLUSTER) {
+            const entry = clusters[char - CLUSTER]
+            if (entry !== undefined) {
+              writeText(out, entry)
+            } else {
+              writeCodePoint(out, 0xfffd)
+            }
+          } else if (char > 0x1f && char < 0x7f) {
+            if (out.length + 1 > out.bytes.length) {
+              room(out, 1)
+            }
+            out.bytes[out.length++] = char
+          } else {
+            writeCodePoint(out, char)
+          }
+          cursorX += width
+          if (width === 2 || char >= CLUSTER) {
+            placed = false
+          }
         }
-        out.bytes[out.length++] = char
-      } else {
-        writeCodePoint(out, char)
+        x += width > 0 ? width : 1
+        if (before === null) {
+          continue
+        }
+        let ahead = 0
+        while (ahead < GAP && x + ahead < columns) {
+          const later = start + x + ahead
+          const now = chars[later]
+          const old = beforeChars[later]
+          if (cellStyles[later] !== beforeStyles[later] || widths[later] !== beforeWidths[later]) {
+            break
+          }
+          if (
+            now >= CLUSTER && old >= CLUSTER
+              ? clusters[now - CLUSTER] !== beforeClusters[old - CLUSTER]
+              : now !== old
+          ) {
+            break
+          }
+          ahead++
+        }
+        if (ahead === GAP || x + ahead >= columns) {
+          x += ahead
+          break
+        }
       }
-      cursorX += width
-      // A terminal may draw a wide cell or a cluster in a width of its own, so what comes
-      // after it is placed by its column rather than where the terminal left the cursor.
-      if (width === 2 || char >= CLUSTER) {
-        placed = false
-      }
-      x += width
     }
     return true
   }
