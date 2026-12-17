@@ -308,19 +308,67 @@ test("build finds src/index.ts when no entry is given", { skip: !posix }, () => 
   assert.equal(args[args.indexOf("-o") + 1], "./index")
 })
 
-test("build explains a missing entry and a missing module type", { skip: !posix }, () => {
-  const empty = project("build-empty", {})
-  const missing = cli(["build"], { cwd: empty, env: fakeEnv })
-  assert.equal(missing.status, 1)
-  assert.match(missing.stderr, /could not find an entry file/)
+test(
+  "build explains a missing entry, and builds a project with no module type",
+  { skip: !posix },
+  () => {
+    const empty = project("build-empty", {})
+    const missing = cli(["build"], { cwd: empty, env: fakeEnv })
+    assert.equal(missing.status, 1)
+    assert.match(missing.stderr, /could not find an entry file/)
 
-  const commonjs = join(root, "build-commonjs")
-  mkdirSync(commonjs, { recursive: true })
-  writeFileSync(join(commonjs, "package.json"), "{}\n")
-  writeFileSync(join(commonjs, "app.ts"), "export {}\n")
-  const wrong = cli(["build"], { cwd: commonjs, env: fakeEnv })
-  assert.equal(wrong.status, 1)
-  assert.match(wrong.stderr, /missing "type": "module"/)
+    const commonjs = join(root, "build-commonjs")
+    mkdirSync(commonjs, { recursive: true })
+    writeFileSync(join(commonjs, "package.json"), "{}\n")
+    writeFileSync(join(commonjs, "app.ts"), "export {}\n")
+    const plain = cli(["build"], { cwd: commonjs, env: fakeEnv })
+    assert.equal(plain.status, 0, plain.stderr)
+  },
+)
+
+test(
+  "a package.json that declares CommonJS names the one line that fixes it",
+  { skip: !posix },
+  () => {
+    const directory = join(root, "build-commonjs-declared")
+    mkdirSync(directory, { recursive: true })
+    writeFileSync(join(directory, "package.json"), '{"type": "commonjs"}\n')
+    writeFileSync(join(directory, "app.ts"), "export {}\n")
+    for (const command of ["build", "run", "check"]) {
+      const result = cli([command], { cwd: directory, env: fakeEnv })
+      assert.equal(result.status, 1, `${command}: ${result.stderr}`)
+      assert.match(
+        result.stderr,
+        /package\.json sets "type": "commonjs", so Node and scriptc read app\.ts as CommonJS\. Set "type": "module" or remove that field\./,
+      )
+    }
+    // An ESM entry needs no change.
+    writeFileSync(join(directory, "app.mts"), "export {}\n")
+    const mts = cli(["build", "app.mts"], { cwd: directory, env: fakeEnv })
+    assert.equal(mts.status, 0, mts.stderr)
+
+    const report = doctorReport(directory, environment({ ...fakeEnv }))
+    const check = report.checks.find((candidate) => candidate.name === "project")
+    assert.equal(check?.ok, false)
+    assert.match(check?.detail ?? "", /sets "type": "commonjs"/)
+
+    // A project that does not declare a module type is in order.
+    writeFileSync(join(directory, "package.json"), "{}\n")
+    const fixed = doctorReport(directory, environment({ ...fakeEnv }))
+    const entryCheck = fixed.checks.find((candidate) => candidate.name === "project")
+    assert.equal(entryCheck?.ok, true, entryCheck?.detail ?? "")
+  },
+)
+
+test("run and check do not require a module type", { skip: !posix }, () => {
+  const directory = join(root, "run-commonjs")
+  mkdirSync(directory, { recursive: true })
+  writeFileSync(join(directory, "package.json"), "{}\n")
+  writeFileSync(join(directory, "app.ts"), "export {}\n")
+  const run = cli(["run"], { cwd: directory, env: { ...fakeEnv, FAKE_SCRIPTC_OUT: "1" } })
+  assert.equal(run.status, 7, run.stderr)
+  const check = cli(["check"], { cwd: directory, env: fakeEnv })
+  assert.equal(check.status, 0, check.stderr)
 })
 
 test("check reports fully static coverage for tui, including unreached Select helpers", () => {
@@ -666,7 +714,7 @@ test("doctor --json reports the compiler, toolchain, and project", { skip: !posi
     ok: boolean
     scriptc: { installed: string; expected: string; path: string }
     toolchain: { clang: string; linker: string }
-    project: { typeModule: boolean; entry: string }
+    project: { moduleType: boolean | null; entry: string }
   }
   assert.equal(report.ok, true)
   assert.equal(report.scriptc.installed, "0.6.0")
@@ -674,7 +722,7 @@ test("doctor --json reports the compiler, toolchain, and project", { skip: !posi
   assert.match(report.scriptc.path, /scriptc\.mjs$/)
   assert.match(report.toolchain.clang, /clang 18\.1\.0/)
   assert.match(report.toolchain.linker, /ld\.lld 18\.1\.0/)
-  assert.equal(report.project.typeModule, true)
+  assert.equal(report.project.moduleType, true)
   assert.equal(report.project.entry, "app.ts")
 })
 
@@ -841,7 +889,7 @@ test("zig reports its version with the version command", { skip: !posix }, () =>
   assert.equal(programVersion(env, ["zig"]), null)
 })
 
-test("an unmaterialized scriptc prints the one command that fixes it", () => {
+test("an unmaterialized scriptc prints the one command that fixes it, for the manager in use", () => {
   const directory = join(root, "stub-project")
   const scriptc = join(directory, "node_modules", "scriptc")
   mkdirSync(join(scriptc, "bin"), { recursive: true })
@@ -851,10 +899,29 @@ test("an unmaterialized scriptc prints the one command that fixes it", () => {
   writeFileSync(join(scriptc, "scripts", "install-native.mjs"), "export {}\n")
   writeFileSync(join(scriptc, "bin", "scriptc.exe"), "stub")
 
+  const npm = /scriptc is installed but its compiler is missing\. Run: npm rebuild scriptc/
+  assert.throws(() => findScriptc({ cwd: directory, env: { PATH: "" } }), npm)
+  const pnpm =
+    /scriptc is installed but its compiler is missing\. Run: pnpm approve-builds, then pnpm rebuild scriptc/
   assert.throws(
-    () => findScriptc({ cwd: directory, env: { PATH: "" } }),
-    /scriptc is installed but its compiler is missing\. Run: node node_modules\/scriptc\/scripts\/install-native\.mjs/,
+    () =>
+      findScriptc({
+        cwd: directory,
+        env: { PATH: "", npm_config_user_agent: "pnpm/11.29.1 npm/? node/v24.24.0 linux x64" },
+      }),
+    pnpm,
   )
+  const script =
+    /scriptc is installed but its compiler is missing\. Run: node node_modules\/scriptc\/scripts\/install-native\.mjs/
+  for (const agent of [
+    "yarn/4.5.0 npm/? node/v24.24.0 linux x64",
+    "bun/1.2.0 npm/? node/v24.24.0",
+  ]) {
+    assert.throws(
+      () => findScriptc({ cwd: directory, env: { PATH: "", npm_config_user_agent: agent } }),
+      script,
+    )
+  }
 
   writeFileSync(join(scriptc, "bin", "scriptc.exe"), Buffer.alloc(5000))
   if (posix) {
