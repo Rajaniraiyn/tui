@@ -3,6 +3,7 @@ import {
   chmodSync,
   cpSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   renameSync,
@@ -188,6 +189,36 @@ function climbsOut(segment: string) {
   return /^[. ]+$/.test(segment)
 }
 
+/** Whether something at a path is a symbolic link. Nothing there is not one. */
+function isLink(path: string) {
+  try {
+    return lstatSync(path).isSymbolicLink()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      return false
+    }
+    throw error
+  }
+}
+
+/**
+ * Refuses a path whose directory, at any depth below the destination, is a symbolic link. An
+ * archive can make one entry a link and land the next entry through it, so an entry is written
+ * only where every directory above it is a directory the archive made.
+ * @internal
+ */
+function entryParent(destination: string, path: string) {
+  const root = resolve(destination)
+  const segments = path.slice(root.length + 1).split(sep)
+  let current = root
+  for (const segment of segments.slice(0, -1)) {
+    current = join(current, segment)
+    if (isLink(current)) {
+      throw new Error(`the tarball writes through a link: ${path.slice(root.length + 1)}`)
+    }
+  }
+}
+
 /**
  * Where an archive entry lands, or null for the archive's root directory. A name that is absolute
  * or climbs out of the destination is refused, as is a link that points out of it.
@@ -245,11 +276,13 @@ function extractTarball(tarball: Buffer, destination: string) {
     if (type === "5") {
       const path = entryPath(destination, name)
       if (path) {
+        entryParent(destination, path)
         mkdirSync(path, { recursive: true })
       }
     } else if (type === "0" || type === " ") {
       const path = entryPath(destination, name)
       if (path) {
+        entryParent(destination, path)
         mkdirSync(dirname(path), { recursive: true })
         writeFileSync(path, body)
         chmodSync(path, (mode & 0o111) === 0 ? 0o644 : 0o755)
@@ -259,6 +292,7 @@ function extractTarball(tarball: Buffer, destination: string) {
       const linkname = field(header, 157, 100)
       const path = entryPath(destination, name, linkname)
       if (path) {
+        entryParent(destination, path)
         mkdirSync(dirname(path), { recursive: true })
         symlinkSync(linkname, path)
         written++

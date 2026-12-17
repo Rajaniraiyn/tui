@@ -8,6 +8,7 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -282,6 +283,68 @@ test("an entry name Windows would read as a parent directory is refused", () => 
     /outside its package/,
   )
   assert.equal(existsSync(join(root, "windows-escape")), false)
+})
+
+test("an entry that would be written through a link is refused", () => {
+  const destination = join(root, "through-link")
+  mkdirSync(destination, { recursive: true })
+  assert.throws(
+    () =>
+      extractTarball(
+        tarball([
+          { name: "package/dir", type: "2", linkname: "." },
+          { name: "package/dir/escaped.txt", body: "no\n" },
+        ]),
+        destination,
+      ),
+    /writes through a link/,
+  )
+  assert.equal(existsSync(join(destination, "escaped.txt")), false)
+})
+
+test("a chain of links cannot be written through either", () => {
+  const destination = join(root, "chained-links")
+  mkdirSync(destination, { recursive: true })
+  assert.throws(
+    () =>
+      extractTarball(
+        tarball([
+          { name: "package/a", type: "2", linkname: "b" },
+          { name: "package/b", type: "2", linkname: "." },
+          { name: "package/a/escaped.txt", body: "no\n" },
+        ]),
+        destination,
+      ),
+    /writes through a link/,
+  )
+  assert.equal(existsSync(join(destination, "escaped.txt")), false)
+  assert.equal(existsSync(join(destination, "a", "escaped.txt")), false)
+})
+
+test("a link that points outside the package is refused when it is made", () => {
+  const destination = join(root, "link-target")
+  mkdirSync(destination, { recursive: true })
+  for (const linkname of ["../outside", "dir/../../outside", "/etc/passwd"]) {
+    assert.throws(
+      () => extractTarball(tarball([{ name: "package/esc", type: "2", linkname }]), destination),
+      /link outside its package/,
+      linkname,
+    )
+  }
+  assert.equal(existsSync(join(root, "outside")), false)
+})
+
+test("a link already at the destination is not written through", () => {
+  const destination = join(root, "existing-link")
+  const outside = join(root, "existing-link-outside")
+  mkdirSync(destination, { recursive: true })
+  mkdirSync(outside, { recursive: true })
+  symlinkSync(outside, join(destination, "sub"))
+  assert.throws(
+    () => extractTarball(tarball([{ name: "package/sub/escaped.txt", body: "no\n" }]), destination),
+    /writes through a link/,
+  )
+  assert.equal(existsSync(join(outside, "escaped.txt")), false)
 })
 
 test("a package name that carries a path of its own is refused", async () => {
