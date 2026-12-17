@@ -118,14 +118,16 @@ test("a joined BMP pictograph takes two cells", () => {
   assert.deepEqual(Array.from(cells.widths.subarray(0, 6)), [2, 0, 1, 1, 1, 1])
 })
 
-test("many links start the tables over instead of growing them without end", () => {
+test("links are counted in the table, and a link drawn twice is one style", () => {
   const styles = createStyles()
   const before = styles.generation()
   for (let index = 0; index < 10_000; index++) {
     styles.style({ link: `https://example.test/${index}` })
   }
-  assert.ok(styles.generation() > before, "the links started over")
-  assert.ok(styles.links.length <= 8192, `kept ${styles.links.length} links`)
+  // Each link is a style of its own, so the table holds them until it fills at 65,536.
+  assert.equal(styles.generation(), before, "links alone start nothing over")
+  assert.equal(styles.links.length, 10_001)
+  assert.equal(styles.aliases(), 0, "a URL that is its own text is kept as a link, not an alias")
   const again = styles.style({ link: "https://example.test/last" })
   assert.equal(
     styles.style({ link: "https://example.test/last" }),
@@ -139,16 +141,23 @@ function control(value: number) {
   return String.fromCharCode(1 + (value % 31))
 }
 
-test("a flood of aliases of one link starts the tables over", () => {
+test("a flood of aliases of one link is bounded without taking a style id back", () => {
   const styles = createStyles()
   const link = "https://example.test/a"
-  styles.style({ link })
-  for (let index = 0; index < 10_000; index++) {
+  const one = styles.style({ link })
+  const before = styles.generation()
+  for (let index = 0; index < 100_000; index++) {
     const alias = `${link}${control(index)}${control(index >> 5)}${control(index >> 10)}`
-    assert.equal(styles.style({ link: alias }), styles.style({ link }), "an alias is its link")
+    assert.equal(styles.style({ link: alias }), one, "an alias is its link")
   }
-  assert.ok(styles.generation() > 0, "the aliases started the tables over")
-  assert.ok(styles.links.length <= 2, `kept ${styles.links.length} links`)
+  assert.equal(styles.generation(), before, "the aliases started nothing over")
+  assert.ok(styles.aliases() <= 8192, `kept ${styles.aliases()} aliases`)
+  assert.equal(styles.links.length, 2, "the aliases added no link")
+  // The id an app took before the flood is still that style: a span drawn with it still opens
+  // the link it was drawn for.
+  assert.equal(styles.links[one], link)
+  assert.equal(styles.links[0], "")
+  assert.equal(styles.style({ link }), one)
 })
 
 test("characters stay whole through writes, fills and clips", () => {

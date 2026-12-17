@@ -102,6 +102,64 @@ test("a render that fills the table itself lays out every span in the table it l
   ])
 })
 
+// Control characters a link's URL cleaning leaves out and a markdown autolink keeps: all but the
+// tab, line feed and carriage return, which end one.
+const CONTROLS: number[] = []
+for (let code = 0x01; code < 0x20; code++) {
+  if (code < 0x09 || code > 0x0d) {
+    CONTROLS.push(code)
+  }
+}
+
+/** `url` with `index` written after it in control characters: another spelling of the same link. */
+function variant(url: string, index: number) {
+  let rest = index
+  let out = url
+  for (let digit = 0; digit < 4; digit++) {
+    out += String.fromCharCode(CONTROLS[rest % CONTROLS.length] ?? 0x01)
+    rest = Math.floor(rest / CONTROLS.length)
+  }
+  return out
+}
+
+test("aliases flooding one link keep every autolink its own target", () => {
+  // A renderer of its own: a flood that counted against its tables would start them over, so the
+  // spans drawn before the start would hold ids the table now gives to other links.
+  const own = createStyles()
+  const renderer = createMarkdown(own)
+  const bank = "https://bank.example/pay"
+  const alias = "https://alias.example/a"
+  const parts = [`<${bank}>`]
+  for (let index = 0; index < 5000; index++) {
+    parts.push(`<${variant(alias, index)}>`)
+  }
+  for (let index = 0; index < 20; index++) {
+    parts.push(`<https://later.example/${index}>`)
+  }
+  for (let index = 5000; index < 10_000; index++) {
+    parts.push(`<${variant(alias, index)}>`)
+  }
+  const started = own.generation()
+  const lines = renderer.lines(parts.join(" "), 60)
+  assert.equal(own.generation(), started, "the aliases started nothing over")
+  const targets = lines
+    .flat()
+    .filter((span) => span.text.startsWith("https://") && !span.text.startsWith(alias))
+    .map((span) => [span.text, own.links[span.style]])
+  const expected = [[bank, bank]]
+  for (let index = 0; index < 20; index++) {
+    expected.push([`https://later.example/${index}`, `https://later.example/${index}`])
+  }
+  assert.deepEqual(targets, expected, "every autolink opens its own URL")
+  const aliases = lines.flat().filter((span) => span.text.startsWith(alias))
+  assert.equal(aliases.length, 10_000)
+  assert.deepEqual(
+    aliases.map((span) => own.links[span.style]),
+    aliases.map(() => alias),
+    "every alias opens its link",
+  )
+})
+
 test("a link address keeps balanced parentheses and an angle address loses its brackets", () => {
   const one = markdown.lines("[Mercury](https://en.wikipedia.org/wiki/Mercury_(planet))", 80)
   assert.deepEqual(rows(one), ["Mercury (https://en.wikipedia.org/wiki/Mercury_(planet))"])
