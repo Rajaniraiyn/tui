@@ -335,6 +335,22 @@ test("a link that points outside the package is refused when it is made", () => 
   assert.equal(existsSync(join(root, "outside")), false)
 })
 
+test("a link whose target leads out through a link at the destination is refused", () => {
+  const destination = join(root, "link-target-through")
+  const outside = join(root, "link-target-outside")
+  mkdirSync(destination, { recursive: true })
+  mkdirSync(outside, { recursive: true })
+  writeFileSync(join(outside, "target.txt"), "outside\n")
+  symlinkSync(outside, join(destination, "sub"))
+  for (const linkname of ["sub/target.txt", "sub/missing.txt"]) {
+    const packed = tarball([
+      { name: "package/own.txt", body: "own\n" },
+      { name: "package/link", type: "2", linkname },
+    ])
+    assert.throws(() => extractTarball(packed, destination), /link outside its package/, linkname)
+  }
+})
+
 test("a link already at the destination is not written through", () => {
   const destination = join(root, "existing-link")
   const outside = join(root, "existing-link-outside")

@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { gunzipSync } from "node:zlib"
 
 // The only host tui downloads from. A release archive or a mirror is never used.
@@ -205,6 +205,40 @@ function itemAt(path: string) {
   }
 }
 
+/** Where a path really is, following every link in it, whether or not its end is there yet. */
+function realPath(path: string) {
+  const tail: string[] = []
+  let current = path
+  for (;;) {
+    try {
+      return join(realpathSync(current), ...tail)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+        throw error
+      }
+      const parent = dirname(current)
+      if (parent === current) {
+        return path
+      }
+      tail.unshift(basename(current))
+      current = parent
+    }
+  }
+}
+
+/**
+ * Refuses a link whose target, followed through the links that are there, leaves the destination.
+ * The path it names is checked as text by `entryPath`, before anything is written, and again here
+ * as the place it really is, where a link already at the destination can lead out of it.
+ * @internal
+ */
+function linkTarget(destination: string, path: string, linkname: string) {
+  const root = realpathSync(resolve(destination))
+  if (!isInside(root, realPath(resolve(dirname(path), linkname)))) {
+    throw new Error(`the tarball has a link outside its package: ${path}`)
+  }
+}
+
 /**
  * Refuses a path whose directory, at any depth below the destination, is not a directory the
  * archive made. An archive can make one entry a link and land the next entry through it, so an
@@ -330,6 +364,7 @@ function extractTarball(tarball: Buffer, destination: string) {
       throw new Error(`the tarball holds both a link and an entry at ${link.name}`)
     }
     mkdirSync(dirname(link.path), { recursive: true })
+    linkTarget(destination, link.path, link.linkname)
     symlinkSync(link.linkname, link.path)
     written++
   }
