@@ -38,6 +38,10 @@ const PACKED = 0x80000000
 // The most styles a table keeps: an app that draws content in ever-new colors, like truecolor
 // text that never repeats, would otherwise grow it for as long as it runs.
 const MOST_STYLES = 1 << 16
+// The most aliases a table keeps: a raw URL that cleans up to another one's text, held only so
+// the next ask for it is cheap. A page of control-character variants of one URL would otherwise
+// grow the map for as long as it draws, without ever asking for a style.
+const MOST_ALIASES = 1 << 13
 
 /** A color of 5 bits a channel, `0bRRRRRGGGGGBBBBB`, as `0xrrggbb`. */
 function unpack(value: number) {
@@ -136,13 +140,26 @@ function createStyles() {
   const attributes: number[] = [0]
   /** Each style's link, or "". */
   const links: string[] = [""]
-  // The links styles have, by their URL: a link's number picks its styles' table.
+  // The links styles have, by their URL: a link's number picks its styles' table. A URL that
+  // cleans up to another one's text is in it too, an alias, so the next ask for it is cheap.
   const linkIds = new Map<string, number>([["", 0]])
   const linkUrls: string[] = [""]
+  // How many of the map's URLs are aliases: they hold no link of their own.
+  let aliasCount = 0
   // The ids, in a table for each set of attributes, by the two colors.
   const tables: Map<number, number>[] = [new Map([[0, 0]])]
   // Counts the tables started over: every id from before one is a style of another table.
   let generation = 0
+
+  /** Drops the aliases, which a link's URL and its id don't need: their own URLs stay. */
+  function dropAliases() {
+    linkIds.clear()
+    linkIds.set("", 0)
+    for (let id = 1; id < linkUrls.length; id++) {
+      linkIds.set(linkUrls[id] ?? "", id)
+    }
+    aliasCount = 0
+  }
 
   /** Starts the tables over, with only the terminal's default style in them. */
   function reset() {
@@ -153,6 +170,7 @@ function createStyles() {
     linkIds.clear()
     linkIds.set("", 0)
     linkUrls.length = 1
+    aliasCount = 0
     tables.length = 0
     tables.push(new Map([[0, 0]]))
     generation++
@@ -177,11 +195,17 @@ function createStyles() {
     }
     const shared = linkIds.get(clean)
     if (shared !== undefined) {
+      // The aliases start over when they fill, and only they do: a page of ever-new variants of
+      // one URL is held to this many, and it never starts the tables over, which would hand an
+      // id a drawn cell holds to another style, whose link the terminal would then open.
+      if (aliasCount >= MOST_ALIASES) {
+        dropAliases()
+      }
       linkIds.set(url, shared)
+      aliasCount++
       return shared
     }
     const id = linkUrls.length
-    linkIds.set(url, id)
     linkIds.set(clean, id)
     linkUrls.push(clean)
     return id
@@ -242,6 +266,8 @@ function createStyles() {
   }
 
   return {
+    // How many URLs the map holds that are aliases of a link's, kept for the next ask.
+    aliases: () => aliasCount,
     attributes,
     backgrounds,
     colors,
