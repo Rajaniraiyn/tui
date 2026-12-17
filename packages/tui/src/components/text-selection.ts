@@ -211,13 +211,7 @@ function startSelection<State extends TextCursor, Api, Props>(
         clearSelection(selection)
         return false
       }
-      if (mouse.action === "move") {
-        return false
-      }
-      if (mouse.button !== "left" && mouse.button !== "none") {
-        if (mouse.action === "release") {
-          selection.capture = null
-        }
+      if (mouse.action === "move" || mouse.button !== "left") {
         return false
       }
       if (mouse.action === "release") {
@@ -234,6 +228,7 @@ function startSelection<State extends TextCursor, Api, Props>(
       return true
     },
     {
+      button: "left",
       onCancel: () => {
         clearSelection(selection)
         frame.redraw()

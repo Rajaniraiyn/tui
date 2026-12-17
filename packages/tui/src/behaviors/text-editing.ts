@@ -2,6 +2,7 @@ import { matchesShortcut, type Key } from "../terminal/keys.ts"
 import {
   breaksBetweenCodes,
   clusterAt,
+  clusterBoundary,
   clusterEnd,
   clusterWidth,
   isBreakingSpaceCode,
@@ -85,9 +86,10 @@ function editLine(state: TextEditingState, key: Key, multiline: boolean) {
   const move = (to: number) => ({ value, cursor: to, reason: "cursor" as TextEditReason })
   function replace(text: string, other = anchor) {
     const start = Math.min(cursor, other)
+    const edited = value.slice(0, start) + text + value.slice(Math.max(cursor, other))
     return {
-      value: value.slice(0, start) + text + value.slice(Math.max(cursor, other)),
-      cursor: start + text.length,
+      value: edited,
+      cursor: clusterBoundary(edited, start + text.length),
       reason: "input-change" as TextEditReason,
     }
   }
@@ -222,7 +224,9 @@ function wrapTextRows(value: string, columns: number, out: TextRow[] = [], ambig
           }
         }
       }
-      if (used + width > room && !space && at > rowStart) {
+      // A row keeps one space past its edge, so every index is on a row; the spaces after that
+      // one start the next row, so a run of them never draws past the room.
+      if (used + width > room && at > rowStart && (!space || used > room)) {
         const cut = breakAt > rowStart ? breakAt : at
         out.push({ start: rowStart, end: cut })
         used = widthOf(value.slice(cut, at), ambiguousWidth)

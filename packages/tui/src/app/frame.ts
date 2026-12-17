@@ -1,7 +1,7 @@
 import { type Cells, fill, type Rect, write } from "../cells/cells.ts"
 import type { StyleInput, Styles } from "../cells/style.ts"
 import type { AgentEntry } from "../primitive/primitive.ts"
-import type { Key } from "../terminal/keys.ts"
+import type { Key, MouseButton } from "../terminal/keys.ts"
 import type { PixelSize } from "../terminal/terminal.ts"
 import { defaultGlyphs, type Glyphs } from "./glyphs.ts"
 import { defaultSpacing, type Spacing } from "./spacing.ts"
@@ -96,6 +96,8 @@ interface PointerCaptureOptions {
   onCancel?: () => void
   /** Whether Escape ends the capture first: a dialog behind it and the app never see the key. */
   cancelOnEscape?: boolean
+  /** The button whose release ends the capture. Any release ends it unless set. */
+  button?: MouseButton
 }
 
 /** @internal Where a part was drawn, for the mouse: the last one drawn at a cell is on top. */
@@ -231,6 +233,13 @@ interface Frame {
   /** @internal Inside these bounds, only the last drag in a read moves the selection. */
   dragBounds: Rect | null
   /**
+   * @internal Ends the active pointer capture: `true` runs its `onCancel`, `false` only stops it.
+   * Null when nothing captures the pointer.
+   */
+  captureEnd?: ((cancel: boolean) => void) | null
+  /** @internal Counts capture attempts, so a part can tell whether its own attempt is in force. */
+  captureId?: number
+  /**
    * @internal The component whose mouse handler is running, so a capture remembers which one
    * took the press.
    */
@@ -341,6 +350,8 @@ function createFrame(
     copy: () => {},
     animate: () => {},
     captureKey: null,
+    captureEnd: null,
+    captureId: 0,
     dragBounds: null,
     pointerRoot: "",
     animating: false,

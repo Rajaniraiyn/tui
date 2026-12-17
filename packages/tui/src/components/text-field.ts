@@ -13,6 +13,7 @@ import {
   type PrimitiveContext,
 } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
+import { clusterBoundary, insertPrefixEnd, prefixEnd, wholeLimit } from "../text/text.ts"
 import type { InputProps } from "./input.ts"
 import {
   activeSelection,
@@ -40,7 +41,11 @@ function takesFieldKeys(props: InputProps) {
 }
 
 function limitedText(value: string, max: number | undefined) {
-  return max === undefined || value.length <= max ? value : value.slice(0, textBoundary(value, max))
+  if (max === undefined) {
+    return value
+  }
+  const limit = wholeLimit(max)
+  return value.length <= limit ? value : value.slice(0, prefixEnd(value, limit))
 }
 
 interface FieldEdit {
@@ -105,17 +110,25 @@ function fieldApi<
     if (props.readOnly) {
       return false
     }
-    const max = props.maxLength
+    const max = props.maxLength === undefined ? undefined : wholeLimit(props.maxLength)
+    const start = Math.min(cursor, anchor ?? cursor)
     const kept = value.length - Math.abs(cursor - (anchor ?? cursor))
     const added = next.value.length - kept
     if (max !== undefined && next.value.length > max && added > 0) {
-      const start = next.cursor - added
-      const insert = limitedText(next.value.slice(start, next.cursor), max - kept)
-      if (!insert) {
+      const room = max - kept
+      if (room <= 0) {
         return true
       }
-      next.value = next.value.slice(0, start) + insert + next.value.slice(next.cursor)
-      next.cursor = start + insert.length
+      const keep = insertPrefixEnd(next.value, start, start + room)
+      if (keep === 0) {
+        return true
+      }
+      const clamped =
+        next.value.slice(0, start) +
+        next.value.slice(start, start + keep) +
+        next.value.slice(start + added)
+      next.value = clamped
+      next.cursor = clusterBoundary(clamped, start + keep)
     }
     if (next.value === value || state.value.set(next.value, next.reason, key)) {
       afterChange(next.value, next.cursor)

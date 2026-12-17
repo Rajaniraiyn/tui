@@ -7,27 +7,43 @@ import type { Key } from "../terminal/keys.ts"
  * it. Call it from a part's `mouse` handler while it takes the press. `handler` gets each
  * report and returns whether it took it; the capture ends after the release reaches it.
  * Losing the terminal's focus ends it, and with `cancelOnEscape` Escape ends it before an
- * open dialog or the app sees the key. `onCancel` runs for either.
- * @experimental
+ * open dialog or the app sees the key. `onCancel` runs for either. Starting a capture cancels
+ * the one in force first, and gives way to a capture that cancel starts.
  */
 function startCapture(
   frame: Frame,
   handler: (key: Key) => boolean,
   options?: PointerCaptureOptions,
-): void {
+) {
+  const attempt = (frame.captureId ?? 0) + 1
+  frame.captureId = attempt
+  const previous = frame.captureEnd
+  if (previous) {
+    previous(true)
+    if (frame.captureId !== attempt || frame.captureEnd) {
+      return
+    }
+  }
   const root = frame.pointerRoot
   const onCancel = options?.onCancel
   const cancelOnEscape = options?.cancelOnEscape === true
+  const button = options?.button
   let active = true
   /** Whether an agent step may reach the component that owns the capture. */
   const allowed = () => {
     const check = frame.keysFirstAllowed
     return !check || (root !== "" && check(root))
   }
-  const cancel = () => {
+  const end = (cancel: boolean) => {
+    if (!active) {
+      return
+    }
     active = false
+    frame.captureEnd = null
     frame.captureKey = null
-    onCancel?.()
+    if (cancel) {
+      onCancel?.()
+    }
   }
   frame.captureKey = (key) => {
     if (!active) {
@@ -40,30 +56,30 @@ function startCapture(
         frame.pointer.x = mouse.x
         frame.pointer.y = mouse.y
         const handled = handler(key)
-        if (action === "release") {
-          active = false
-          frame.captureKey = null
+        if (action === "release" && (button === undefined || mouse.button === button)) {
+          end(false)
         }
         return handled ? 1 : 3
       }
       return 0
     }
     if (key.name === "blur" && allowed()) {
-      cancel()
+      end(true)
     } else if (key.name === "escape" && cancelOnEscape && allowed()) {
-      cancel()
+      end(true)
       return 2
     }
     return 0
   }
+  frame.captureEnd = end
 }
 
-/** Starts a capture, installing the behavior on the frame on first use. */
+/** Starts a capture, installing the behavior on the frame on first use. @experimental */
 function capturePointer(
   frame: Frame,
   handler: (key: Key) => boolean,
   options?: PointerCaptureOptions,
-): void {
+) {
   installPointerCapture(frame)
   startCapture(frame, handler, options)
 }
@@ -73,13 +89,13 @@ function capturePointer(
  * captures the pointer does not link the behavior. Every capture entry point calls it.
  * @experimental
  */
-function installPointerCapture(frame: Frame): void {
+function installPointerCapture(frame: Frame) {
   if (frame.capturePointer) {
     return
   }
   frame.capturePointer = (handler, options) => startCapture(frame, handler, options)
   frame.releasePointer = () => {
-    frame.captureKey = null
+    releasePointer(frame)
   }
 }
 
@@ -87,7 +103,11 @@ function installPointerCapture(frame: Frame): void {
  * Stops the frame's capture without running its `onCancel`, as a drag that refuses itself does.
  * @experimental
  */
-function releasePointer(frame: Frame): void {
+function releasePointer(frame: Frame) {
+  if (frame.captureEnd) {
+    frame.captureEnd(false)
+    return
+  }
   frame.captureKey = null
 }
 
