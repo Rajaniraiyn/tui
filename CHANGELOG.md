@@ -1,14 +1,52 @@
 # Changelog
 
-## 0.5.2
+## 0.5.3
 
 <!-- release:start -->
+
+### New Features
+
+- **Behaviors**: the list unit that `Listbox`, `Select`, `Table` and `Tree` share is exported as `listKeys`, `listCurrent`, `listResolved`, `listHighlight`, `listSettle` and `listWheel`, with `createListViewState`, `ListViewState`, `ListSource` and `ListKeyHooks`. `createTypeaheadState` joins `createTypeahead`, so a component of your own can hold a typeahead's state between frames.
+
+### Improvements
+
+- **Performance**: a start fills the Basic Multilingual Plane of the width lookup one range at a time and reads the astral spans that ship with the package instead of writing one code point at a time and splitting every astral range at every boundary.
+- **Performance**: a full-screen redraw walks each changed row once, compares one array at a time for unchanged rows, and skips unchanged cells in the write loop. It writes the same bytes per frame.
+- **Performance**: `Listbox`, `Tabs` and `Tree` read the index the highlight last moved to before scanning their items, `createSelection` keeps the base of a Shift range, `createKeymap` precompiles its shortcuts and matches a key without allocating, `createFilter` uses two-way string matching in constant space, and the cell write path does less work per cell.
+- **Performance**: Markdown searches each unclosed fence, link or image opener and title closer once, so long input stays linear, and deeply nested input lays its words out instead of overflowing the stack.
+
+### Fixes
+
+- **Renderer**: a cursor placed off the screen is clamped to it, a lone surrogate or a cluster with nothing behind it draws U+FFFD, and a randomized frame leaves the screen the cells describe at every color depth.
+- **Selection**: `createSelection` keeps its base through a write its owner ignores, refuses or echoes in another order, and it consumes pending range proposals oldest first.
+- **Table and Tree**: both use the shared list unit for selection, scrolling and keys, so typeahead reads a row's label once, Shift with a typed letter moves without extending the selection, rows changed in place are reached by the keys, a tree follows the orientation its owner returns per key, and a disabled node below the fold stays disabled.
+- **Dialog**: Escape runs through `createDismiss`, the same dismissal path as other layers.
+- **Select**: an entry missing from `items` is no item. The first real item is highlighted and drawn, Enter chooses it, and the key path builds no closure per press.
+- **Slider**: the value fits the room its label leaves, so a value wider than that room draws in full instead of losing its leading characters.
+- **Range**: a bound or step that is not finite falls back to a usable value, and fractional steps stop on the grid without drifting a step.
+- **Resize**: Alt and Ctrl arrows, Home and End leave the rect alone and reach the app's shortcuts.
+- **Text editing**: a run of spaces wraps inside the room, `maxLength` cuts an input's or textarea's value at whole characters, and the cursor stays on a cluster boundary after every edit.
+- **Game**: a body whose move or box is not a number stays put, a move too large for the map stops at its edge, and a fixed step falls back to 60 steps a second and 250 ms of catch-up when its options cannot be used, and it runs at most 1000 ticks.
+- **Capture**: a second capture cancels the one it replaces, a drag ignores a release from another button, and a drag can start again on the frame its release ends.
+- **Cells**: writing, filling and clipping keep characters whole, a size a screen cannot have leaves it empty, a fill mends the wide characters it cuts, and style values, colors, links and dither thresholds are held to their ranges. The link alias map keeps at most a fixed number of link ids, and a full map starts the style tables over.
+- **CLI**: `tui init` writes only tui as a dependency, a project no longer needs `"type": "module"`, and hints name the package manager in use.
+
+### Builds
+
+- **scriptc**: tui builds with scriptc 0.6.0 and depends on it, so `npm i tui` or `pnpm add tui` installs the compiler and `tui build` works without a second install. When a package manager leaves out scriptc's platform package, the first build downloads it from registry.npmjs.org, checks the tarball against the hash the registry publishes, and keeps it in a per-user cache.
+
+### Contributors
+
+- @lahfir
+- @Railly
+
+<!-- release:end -->
+
+## 0.5.2
 
 ### Fixes
 
 - **Select**: the `items` cache on a `Select`'s state is typed `readonly ListboxItem[] | undefined` and its `places` cache is typed `Map<string, number>` instead of taking the types TypeScript infers, so `tui check` counts every statement in `tui` as static, including Select helpers an app never reaches.
-
-<!-- release:end -->
 
 ## 0.5.1
 
