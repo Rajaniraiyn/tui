@@ -1,5 +1,5 @@
 import type { NoThrow } from "@scriptc/types"
-import { ambiguous, pictographic, wide, zeroWidth } from "./width-data.ts"
+import { ambiguous, astralSpans, pictographic, wide, zeroWidth } from "./width-data.ts"
 
 const ZERO = 0
 const NARROW = 1
@@ -7,81 +7,45 @@ const WIDE = 2
 const AMBIGUOUS = 3
 const PICTOGRAPHIC = 4
 
-// The Basic Multilingual Plane is one lookup; the rest is a binary search over ranges.
+// The Basic Multilingual Plane is one lookup; the rest is a binary search over spans.
 const plane = new Uint8Array(0x10000).fill(NARROW)
-const astralStarts: number[] = []
-const astralEnds: number[] = []
-const astralKinds: number[] = []
+const astralCount = astralSpans.length / 3
 
-function mark(
-  table: readonly number[],
-  kind: number,
-  astral: { start: number; end: number; kind: number }[],
-) {
+function mark(table: readonly number[], kind: number) {
   for (let index = 0; index < table.length; index += 2) {
     const start = table[index] | 0
     const end = table[index + 1] | 0
-    for (let point = start; point <= Math.min(end, 0xffff); point++) {
-      plane[point] = kind === PICTOGRAPHIC ? plane[point] | PICTOGRAPHIC : kind
-    }
-    if (end > 0xffff) {
-      astral.push({ start: Math.max(start, 0x10000), end, kind })
+    const last = end < 0xffff ? end : 0xffff
+    if (kind === PICTOGRAPHIC) {
+      for (let point = start; point <= last; point++) {
+        plane[point] = plane[point] | PICTOGRAPHIC
+      }
+    } else if (start <= last) {
+      plane.fill(kind, start, last + 1)
     }
   }
 }
 
-function build() {
-  const astral: { start: number; end: number; kind: number }[] = []
-  mark(ambiguous, AMBIGUOUS, astral)
-  mark(wide, WIDE, astral)
-  mark(zeroWidth, ZERO, astral)
-  const flags: { start: number; end: number; kind: number }[] = []
-  mark(pictographic, PICTOGRAPHIC, flags)
-  // Split every range at every boundary so each astral span has one width and one flag.
-  const bounds = new Set<number>()
-  for (const range of [...astral, ...flags]) {
-    bounds.add(range.start)
-    bounds.add(range.end + 1)
-  }
-  const points = [...bounds].toSorted((a, b) => a - b)
-  for (let index = 0; index < points.length - 1; index++) {
-    const start = points[index] | 0
-    const end = (points[index + 1] - 1) | 0
-    let kind = NARROW
-    for (const range of astral) {
-      if (range.start <= start && end <= range.end) {
-        kind = range.kind
-      }
-    }
-    for (const range of flags) {
-      if (range.start <= start && end <= range.end) {
-        kind |= PICTOGRAPHIC
-      }
-    }
-    if (kind !== NARROW) {
-      astralStarts.push(start)
-      astralEnds.push(end)
-      astralKinds.push(kind)
-    }
-  }
-}
-
-build()
+mark(ambiguous, AMBIGUOUS)
+mark(wide, WIDE)
+mark(zeroWidth, ZERO)
+mark(pictographic, PICTOGRAPHIC)
 
 function kindOf(codePoint: number): NoThrow<number> {
   if (codePoint < 0x10000) {
     return plane[codePoint] | 0
   }
   let low = 0
-  let high = astralStarts.length - 1
+  let high = astralCount - 1
   while (low <= high) {
     const middle = (low + high) >> 1
-    if (codePoint < astralStarts[middle]) {
+    const at = middle * 3
+    if (codePoint < astralSpans[at]) {
       high = middle - 1
-    } else if (codePoint > astralEnds[middle]) {
+    } else if (codePoint > astralSpans[at + 1]) {
       low = middle + 1
     } else {
-      return astralKinds[middle] | 0
+      return astralSpans[at + 2] | 0
     }
   }
   return NARROW
