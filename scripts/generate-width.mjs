@@ -2,6 +2,7 @@
 // node scripts/generate-width.mjs <dir with EastAsianWidth.txt, DerivedGeneralCategory.txt, emoji-data.txt>
 import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
+import { astralSpansOf } from "./width-spans.mjs"
 
 const dir = process.argv[2]
 const version = "17.0.0"
@@ -59,6 +60,8 @@ for (const { start, end, value } of entries("emoji-data.txt")) {
   }
 }
 
+const astralSpans = astralSpansOf(kind, pictographic)
+
 function ranges(test) {
   const out = []
   let start = -1
@@ -114,8 +117,10 @@ ${table(
   "pictographic",
   ranges((point) => pictographic[point] === 1),
 )}
+// Inclusive [start, end, kind] spans above the Basic Multilingual Plane.
+${table("astralSpans", astralSpans)}
 const unicodeVersion = "${version}"
 
-export { ambiguous, pictographic, unicodeVersion, wide, zeroWidth }
+export { ambiguous, astralSpans, pictographic, unicodeVersion, wide, zeroWidth }
 `,
 )
