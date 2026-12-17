@@ -220,7 +220,7 @@ test("registry URLs and published hashes", () => {
   assert.throws(() => verifyIntegrity(packed, null, "x@1.0.0"), /publishes no hash/)
 })
 
-test("a tarball unpacks with its modes, long names and links", () => {
+test("a tarball unpacks with its modes and long names", () => {
   const destination = join(root, "unpack")
   const packed = tarball([
     { name: "package/package.json", body: '{"name": "x", "version": "1.0.0"}\n' },
@@ -231,9 +231,8 @@ test("a tarball unpacks with its modes, long names and links", () => {
       prefix: `package/dist/lib/nested/${"d".repeat(60)}`,
       body: "deep\n",
     },
-    { name: "package/dist/lib/link", type: "2", linkname: "readme.md" },
   ])
-  assert.equal(extractTarball(packed, destination), 5)
+  assert.equal(extractTarball(packed, destination), 4)
   assert.equal(
     readFileSync(join(destination, "package.json"), "utf8"),
     '{"name": "x", "version": "1.0.0"}\n',
@@ -245,15 +244,9 @@ test("a tarball unpacks with its modes, long names and links", () => {
     readFileSync(join(destination, "dist", "lib", "nested", "d".repeat(60), "deep.txt"), "utf8"),
     "deep\n",
   )
-  assert.equal(readFileSync(join(destination, "dist", "lib", "link"), "utf8"), "readme\n")
-
   assert.equal(entryPath(destination, "package/"), null)
   assert.throws(() => entryPath(destination, "package/../../etc/passwd"), /outside its package/)
   assert.throws(() => entryPath(destination, "/etc/passwd"), /outside its package/)
-  assert.throws(
-    () => entryPath(destination, "package/link", "../../../etc/passwd"),
-    /link outside its package/,
-  )
 })
 
 test("a tarball that leaves its package behind is refused", () => {
@@ -285,70 +278,40 @@ test("an entry name Windows would read as a parent directory is refused", () => 
   assert.equal(existsSync(join(root, "windows-escape")), false)
 })
 
-test("a link an archive makes never takes another entry's write", () => {
-  const destination = join(root, "through-link")
+test("a link in a tarball is refused, so no entry is written through one", () => {
+  const destination = join(root, "dir-link")
   mkdirSync(destination, { recursive: true })
   const packed = tarball([
     { name: "package/dir", type: "2", linkname: "." },
     { name: "package/dir/escaped.txt", body: "no\n" },
   ])
-  assert.throws(() => extractTarball(packed, destination), /holds both a link and an entry/)
-  assert.equal(readFileSync(join(destination, "dir", "escaped.txt"), "utf8"), "no\n")
+  assert.throws(() => extractTarball(packed, destination), /has a link/)
   assert.equal(existsSync(join(destination, "escaped.txt")), false, "not where the link points")
+  assert.equal(existsSync(join(destination, "dir", "escaped.txt")), false)
 })
 
-test("a chain of links never takes another entry's write", () => {
-  const destination = join(root, "chained-links")
+test("a chain of links in a tarball is refused at its first link", () => {
+  const destination = join(root, "link-chain")
   mkdirSync(destination, { recursive: true })
   const packed = tarball([
     { name: "package/a", type: "2", linkname: "b" },
-    { name: "package/b", type: "2", linkname: "." },
+    { name: "package/b", type: "2", linkname: "c" },
+    { name: "package/c", type: "2", linkname: "." },
     { name: "package/a/escaped.txt", body: "no\n" },
   ])
-  assert.throws(() => extractTarball(packed, destination), /holds both a link and an entry/)
-  assert.equal(readFileSync(join(destination, "a", "escaped.txt"), "utf8"), "no\n")
-  assert.equal(existsSync(join(destination, "escaped.txt")), false, "not through the chain")
+  assert.throws(() => extractTarball(packed, destination), /has a link/)
+  assert.equal(existsSync(join(destination, "escaped.txt")), false)
+  assert.equal(existsSync(join(destination, "a", "escaped.txt")), false)
 })
 
-test("a longer chain of links never takes another entry's write", () => {
-  const destination = join(root, "longer-chain")
-  mkdirSync(destination, { recursive: true })
-  const packed = tarball([
-    { name: "package/a", type: "2", linkname: "b" },
-    { name: "package/b", type: "2", linkname: "c/d" },
-    { name: "package/c", type: "2", linkname: "." },
-    { name: "package/a/deep/escaped.txt", body: "no\n" },
-  ])
-  assert.throws(() => extractTarball(packed, destination), /holds both a link and an entry/)
-  assert.equal(readFileSync(join(destination, "a", "deep", "escaped.txt"), "utf8"), "no\n")
-  assert.equal(existsSync(join(destination, "deep", "escaped.txt")), false, "not through the chain")
-  assert.equal(existsSync(join(destination, "d", "deep", "escaped.txt")), false)
-})
-
-test("a link that points outside the package is refused when it is made", () => {
+test("a link that points outside the package is refused as a link", () => {
   const destination = join(root, "link-target")
   mkdirSync(destination, { recursive: true })
   for (const linkname of ["../outside", "dir/../../outside", "/etc/passwd"]) {
     const packed = tarball([{ name: "package/esc", type: "2", linkname }])
-    assert.throws(() => extractTarball(packed, destination), /link outside its package/, linkname)
+    assert.throws(() => extractTarball(packed, destination), /has a link/, linkname)
   }
   assert.equal(existsSync(join(root, "outside")), false)
-})
-
-test("a link whose target leads out through a link at the destination is refused", () => {
-  const destination = join(root, "link-target-through")
-  const outside = join(root, "link-target-outside")
-  mkdirSync(destination, { recursive: true })
-  mkdirSync(outside, { recursive: true })
-  writeFileSync(join(outside, "target.txt"), "outside\n")
-  symlinkSync(outside, join(destination, "sub"))
-  for (const linkname of ["sub/target.txt", "sub/missing.txt"]) {
-    const packed = tarball([
-      { name: "package/own.txt", body: "own\n" },
-      { name: "package/link", type: "2", linkname },
-    ])
-    assert.throws(() => extractTarball(packed, destination), /link outside its package/, linkname)
-  }
 })
 
 test("a link already at the destination is not written through", () => {
@@ -362,43 +325,6 @@ test("a link already at the destination is not written through", () => {
     /writes through a link/,
   )
   assert.equal(existsSync(join(outside, "escaped.txt")), false)
-})
-
-test("a link under a link is refused", () => {
-  const destination = join(root, "link-under-link")
-  mkdirSync(destination, { recursive: true })
-  const packed = tarball([
-    { name: "package/a", type: "2", linkname: "b" },
-    { name: "package/a/c", type: "2", linkname: "d" },
-  ])
-  assert.throws(() => extractTarball(packed, destination), /writes through a link/)
-})
-
-test("a link that points at a directory does not take a write", () => {
-  const destination = join(root, "link-to-directory")
-  mkdirSync(destination, { recursive: true })
-  const packed = tarball([
-    { name: "package/dir/", type: "5" },
-    { name: "package/link", type: "2", linkname: "dir" },
-    { name: "package/link/escaped.txt", body: "no\n" },
-  ])
-  assert.throws(() => extractTarball(packed, destination), /holds both a link and an entry/)
-  assert.equal(readFileSync(join(destination, "link", "escaped.txt"), "utf8"), "no\n")
-  assert.equal(existsSync(join(destination, "dir", "escaped.txt")), false, "not in the target")
-})
-
-test("a link whose target climbs and comes back inside still points inside", () => {
-  const destination = join(root, "inside-link")
-  mkdirSync(destination, { recursive: true })
-  const packed = tarball([
-    { name: "package/readme.md", body: "readme\n" },
-    { name: "package/dist/", type: "5" },
-    { name: "package/dist/link", type: "2", linkname: "../readme.md" },
-    { name: "package/dist/own.md", body: "own\n" },
-  ])
-  assert.equal(extractTarball(packed, destination), 3)
-  assert.equal(readFileSync(join(destination, "dist", "link"), "utf8"), "readme\n")
-  assert.equal(readFileSync(join(destination, "dist", "own.md"), "utf8"), "own\n")
 })
 
 test("a package name that carries a path of its own is refused", async () => {

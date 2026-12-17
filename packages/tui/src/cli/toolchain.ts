@@ -9,11 +9,10 @@ import {
   realpathSync,
   renameSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, join, relative, resolve, sep } from "node:path"
+import { dirname, join, relative, resolve, sep } from "node:path"
 import { gunzipSync } from "node:zlib"
 
 // The only host tui downloads from. A release archive or a mirror is never used.
@@ -205,40 +204,6 @@ function itemAt(path: string) {
   }
 }
 
-/** Where a path really is, following every link in it, whether or not its end is there yet. */
-function realPath(path: string) {
-  const tail: string[] = []
-  let current = path
-  for (;;) {
-    try {
-      return join(realpathSync(current), ...tail)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error
-      }
-      const parent = dirname(current)
-      if (parent === current) {
-        return path
-      }
-      tail.unshift(basename(current))
-      current = parent
-    }
-  }
-}
-
-/**
- * Refuses a link whose target, followed through the links that are there, leaves the destination.
- * The path it names is checked as text by `entryPath`, before anything is written, and again here
- * as the place it really is, where a link already at the destination can lead out of it.
- * @internal
- */
-function linkTarget(destination: string, path: string, linkname: string) {
-  const root = realpathSync(resolve(destination))
-  if (!isInside(root, realPath(resolve(dirname(path), linkname)))) {
-    throw new Error(`the tarball has a link outside its package: ${path}`)
-  }
-}
-
 /**
  * Refuses a path whose directory, at any depth below the destination, is not a directory the
  * archive made. An archive can make one entry a link and land the next entry through it, so an
@@ -278,10 +243,10 @@ function entryParent(destination: string, path: string) {
 
 /**
  * Where an archive entry lands, or null for the archive's root directory. A name that is absolute
- * or climbs out of the destination is refused, as is a link that points out of it.
+ * or climbs out of the destination is refused.
  * @internal
  */
-function entryPath(destination: string, name: string, linkname?: string) {
+function entryPath(destination: string, name: string) {
   const root = resolve(destination)
   const segments = name.split("/").filter((segment) => segment !== "")
   if (segments[0] === "package") {
@@ -297,24 +262,18 @@ function entryPath(destination: string, name: string, linkname?: string) {
   if (!isInside(root, path)) {
     throw new Error(`the tarball has an entry outside its package: ${name}`)
   }
-  if (
-    linkname !== undefined &&
-    (linkname.startsWith("/") || !isInside(root, resolve(dirname(path), linkname)))
-  ) {
-    throw new Error(`the tarball has a link outside its package: ${name}`)
-  }
   return path
 }
 
 /**
- * Unpacks an npm tarball into a directory: files, directories and symbolic links. Executable bits
- * are kept, which is what makes a compiler downloaded this way runnable. Links are made once
- * every other entry is written, so no entry is written through one the archive made.
+ * Unpacks an npm tarball into a directory: files and directories, and nothing else. Executable
+ * bits are kept, which is what makes a compiler downloaded this way runnable. A published
+ * compiler package holds no link, so one that does is refused rather than made: no entry can be
+ * written through a link when the archive makes none.
  * @internal
  */
 function extractTarball(tarball: Buffer, destination: string) {
   const archive = gunzipSync(tarball)
-  const links: { name: string; path: string; linkname: string }[] = []
   let offset = 0
   let written = 0
   while (offset + BLOCK <= archive.length) {
@@ -348,25 +307,11 @@ function extractTarball(tarball: Buffer, destination: string) {
         written++
       }
     } else if (type === "2") {
-      const linkname = field(header, 157, 100)
-      const path = entryPath(destination, name, linkname)
-      if (path) {
-        links.push({ name, path, linkname })
-      }
+      throw new Error(`the tarball has a link, which a compiler package has none of: ${name}`)
     } else {
       throw new Error(`the tarball has an entry type tui does not unpack: ${type}`)
     }
     offset += BLOCK + Math.ceil(size / BLOCK) * BLOCK
-  }
-  for (const link of links) {
-    entryParent(destination, link.path)
-    if (itemAt(link.path)) {
-      throw new Error(`the tarball holds both a link and an entry at ${link.name}`)
-    }
-    mkdirSync(dirname(link.path), { recursive: true })
-    linkTarget(destination, link.path, link.linkname)
-    symlinkSync(link.linkname, link.path)
-    written++
   }
   return written
 }
