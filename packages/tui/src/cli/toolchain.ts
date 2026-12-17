@@ -6,13 +6,14 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { dirname, join, resolve, sep } from "node:path"
+import { dirname, join, relative, resolve, sep } from "node:path"
 import { gunzipSync } from "node:zlib"
 
 // The only host tui downloads from. A release archive or a mirror is never used.
@@ -189,33 +190,55 @@ function climbsOut(segment: string) {
   return /^[. ]+$/.test(segment)
 }
 
-/** Whether something at a path is a symbolic link. Nothing there is not one. */
-function isLink(path: string) {
+/**
+ * What a path is, or null when there is nothing there. A link is what it is, not what it points
+ * at, which is what tells a directory the archive made from one it did not.
+ */
+function itemAt(path: string) {
   try {
-    return lstatSync(path).isSymbolicLink()
+    return lstatSync(path)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-      return false
+      return null
     }
     throw error
   }
 }
 
 /**
- * Refuses a path whose directory, at any depth below the destination, is a symbolic link. An
- * archive can make one entry a link and land the next entry through it, so an entry is written
- * only where every directory above it is a directory the archive made.
+ * Refuses a path whose directory, at any depth below the destination, is not a directory the
+ * archive made. An archive can make one entry a link and land the next entry through it, so an
+ * entry is written only where every directory above it resolves, as a real path, to that same
+ * directory under the destination. A directory that isn't there yet is made by `mkdirSync`, so
+ * nothing above it can be a link.
  * @internal
  */
 function entryParent(destination: string, path: string) {
   const root = resolve(destination)
-  const segments = path.slice(root.length + 1).split(sep)
+  const inside = path.slice(root.length + 1)
+  const segments = inside.split(sep).slice(0, -1)
+  if (segments.length === 0) {
+    return
+  }
   let current = root
-  for (const segment of segments.slice(0, -1)) {
-    current = join(current, segment)
-    if (isLink(current)) {
-      throw new Error(`the tarball writes through a link: ${path.slice(root.length + 1)}`)
+  for (const segment of segments) {
+    const next = join(current, segment)
+    const item = itemAt(next)
+    if (!item) {
+      return
     }
+    if (item.isSymbolicLink()) {
+      throw new Error(`the tarball writes through a link: ${inside}`)
+    }
+    if (!item.isDirectory()) {
+      throw new Error(`the tarball writes through a file: ${inside}`)
+    }
+    current = next
+  }
+  // Every directory above the entry is there: where they really are is where the path to them
+  // says, whether or not the destination is itself reached through a link of its own.
+  if (realpathSync(current) !== join(realpathSync(root), relative(root, current))) {
+    throw new Error(`the tarball writes through a link: ${inside}`)
   }
 }
 
@@ -251,11 +274,13 @@ function entryPath(destination: string, name: string, linkname?: string) {
 
 /**
  * Unpacks an npm tarball into a directory: files, directories and symbolic links. Executable bits
- * are kept, which is what makes a compiler downloaded this way runnable.
+ * are kept, which is what makes a compiler downloaded this way runnable. Links are made once
+ * every other entry is written, so no entry is written through one the archive made.
  * @internal
  */
 function extractTarball(tarball: Buffer, destination: string) {
   const archive = gunzipSync(tarball)
+  const links: { name: string; path: string; linkname: string }[] = []
   let offset = 0
   let written = 0
   while (offset + BLOCK <= archive.length) {
@@ -292,15 +317,21 @@ function extractTarball(tarball: Buffer, destination: string) {
       const linkname = field(header, 157, 100)
       const path = entryPath(destination, name, linkname)
       if (path) {
-        entryParent(destination, path)
-        mkdirSync(dirname(path), { recursive: true })
-        symlinkSync(linkname, path)
-        written++
+        links.push({ name, path, linkname })
       }
     } else {
       throw new Error(`the tarball has an entry type tui does not unpack: ${type}`)
     }
     offset += BLOCK + Math.ceil(size / BLOCK) * BLOCK
+  }
+  for (const link of links) {
+    entryParent(destination, link.path)
+    if (itemAt(link.path)) {
+      throw new Error(`the tarball holds both a link and an entry at ${link.name}`)
+    }
+    mkdirSync(dirname(link.path), { recursive: true })
+    symlinkSync(link.linkname, link.path)
+    written++
   }
   return written
 }
