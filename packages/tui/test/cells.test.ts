@@ -118,6 +118,39 @@ test("a joined BMP pictograph takes two cells", () => {
   assert.deepEqual(Array.from(cells.widths.subarray(0, 6)), [2, 0, 1, 1, 1, 1])
 })
 
+test("many links start the tables over instead of growing them without end", () => {
+  const styles = createStyles()
+  const before = styles.generation()
+  for (let index = 0; index < 10_000; index++) {
+    styles.style({ link: `https://example.test/${index}` })
+  }
+  assert.ok(styles.generation() > before, "the links started over")
+  assert.ok(styles.links.length <= 8192, `kept ${styles.links.length} links`)
+  const again = styles.style({ link: "https://example.test/last" })
+  assert.equal(
+    styles.style({ link: "https://example.test/last" }),
+    again,
+    "a link still has one style",
+  )
+})
+
+/** A control character, 1 to 31: what a link's URL cleaning leaves out. */
+function control(value: number) {
+  return String.fromCharCode(1 + (value % 31))
+}
+
+test("a flood of aliases of one link starts the tables over", () => {
+  const styles = createStyles()
+  const link = "https://example.test/a"
+  styles.style({ link })
+  for (let index = 0; index < 10_000; index++) {
+    const alias = `${link}${control(index)}${control(index >> 5)}${control(index >> 10)}`
+    assert.equal(styles.style({ link: alias }), styles.style({ link }), "an alias is its link")
+  }
+  assert.ok(styles.generation() > 0, "the aliases started the tables over")
+  assert.ok(styles.links.length <= 2, `kept ${styles.links.length} links`)
+})
+
 test("characters stay whole through writes, fills and clips", () => {
   let state = 7
   const next = (limit: number) => (state = (Math.imul(state, 1664525) + 1013904223) >>> 0) % limit

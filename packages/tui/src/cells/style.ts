@@ -38,6 +38,10 @@ const PACKED = 0x80000000
 // The most styles a table keeps: an app that draws content in ever-new colors, like truecolor
 // text that never repeats, would otherwise grow it for as long as it runs.
 const MOST_STYLES = 1 << 16
+// The most links a table keeps, each raw URL that cleans up to one included. Each link has its
+// own table, so they are fewer than styles, and a page of ever-new link URLs or aliases of one
+// link grows neither the links nor their tables past this.
+const MOST_LINKS = 1 << 13
 
 /** A color of 5 bits a channel, `0bRRRRRGGGGGBBBBB`, as `0xrrggbb`. */
 function unpack(value: number) {
@@ -175,14 +179,22 @@ function createStyles() {
         clean += url[index] ?? ""
       }
     }
+    // The map fills as the tables do, and starts them over: it holds a link's URL and each alias
+    // that cleans up to it, so a page of ever-new URLs, aliases or not, is bounded by this and
+    // not by the number of styles drawn.
+    if (linkIds.size >= MOST_LINKS) {
+      reset()
+    }
     const shared = linkIds.get(clean)
     if (shared !== undefined) {
       linkIds.set(url, shared)
       return shared
     }
     const id = linkUrls.length
-    linkIds.set(url, id)
     linkIds.set(clean, id)
+    if (url !== clean) {
+      linkIds.set(url, id)
+    }
     linkUrls.push(clean)
     return id
   }
