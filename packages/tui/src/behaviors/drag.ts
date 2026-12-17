@@ -156,6 +156,9 @@ function createDrag(options: DragOptions) {
           return false
         }
         if (now.action === "release") {
+          if (now.button !== button) {
+            return true
+          }
           update(target, next, now.x, now.y)
           finish(target, false, seq)
           return true
@@ -167,6 +170,7 @@ function createDrag(options: DragOptions) {
       }
       frame.capturePointer?.(onKey, {
         cancelOnEscape: options.cancelOnEscape === true,
+        button,
         onCancel: () => finish(target, true, seq),
       })
       if (generation !== seq) {

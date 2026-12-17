@@ -27,6 +27,7 @@ function startCapture(
   const root = frame.pointerRoot
   const onCancel = options?.onCancel
   const cancelOnEscape = options?.cancelOnEscape === true
+  const button = options?.button
   let active = true
   /** Whether an agent step may reach the component that owns the capture. */
   const allowed = () => {
@@ -55,7 +56,7 @@ function startCapture(
         frame.pointer.x = mouse.x
         frame.pointer.y = mouse.y
         const handled = handler(key)
-        if (action === "release") {
+        if (action === "release" && (button === undefined || mouse.button === button)) {
           end(false)
         }
         return handled ? 1 : 3
