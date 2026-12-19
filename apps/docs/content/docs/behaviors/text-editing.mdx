@@ -53,6 +53,10 @@ runApp({
 
 `TextEditReason` is `"input-change"` or `"cursor"`. A multiline edit keeps `goal` at the column Up and Down should return to, or `-1` after any other edit.
 
-## Built-in components
+For `edit` on multiline text, `atEdge`, `wrapTextRows`, and `textIndexAt`, pass `frame.cells.ambiguousWidth` as the last argument to match the terminal's character widths. It defaults to 1. For example, `wrapTextRows(value, columns, [], frame.cells.ambiguousWidth)` returns rows for that width.
 
-`Input` uses `createTextEditing`; `Textarea` uses `createMultilineEditing` and `wrapTextRows`. `Input` and `Textarea` add `createInputHistory` and `createScroll` in Wave 7.
+## Selecting text
+
+Pass `anchor` in the editing state to select text. Start with `anchor` equal to `cursor`. Keep it fixed when Shift moves the cursor, including across wrapped rows. After other edits, set it to the new cursor. Both indices count UTF-16 code units and must fall between graphemes.
+
+Typing or pasting replaces the selection. Backspace and Delete remove it. Left and Right without modifiers move to its start or end. `Input` and `Textarea` handle this for you with [`selectable: true`](/docs/reference/components#text-selection).

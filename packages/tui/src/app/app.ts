@@ -21,6 +21,7 @@ import {
   matchesShortcut,
   type Mouse,
   type MouseAction,
+  shortcutParts,
 } from "../terminal/keys.ts"
 import type { Rect } from "../cells/cells.ts"
 import {
@@ -532,6 +533,7 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
     frame.agents.length = 0
     frame.privateParts.length = 0
     frame.regions.length = 0
+    frame.dragBounds = null
     frame.owner = ""
     frame.blocked = false
     frame.keysHandler = null
@@ -686,6 +688,17 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
     let wheelBefore = false
     for (let index = 0; index < items.length; index++) {
       const item = items[index]
+      const mouse = item.mouse
+      if (
+        mouse?.action === "drag" &&
+        mouse.button === "left" &&
+        frame.dragBounds &&
+        inside(frame.dragBounds, mouse.x, mouse.y) &&
+        items[index + 1]?.mouse?.action === "drag" &&
+        items[index + 1]?.mouse?.button === "left"
+      ) {
+        continue
+      }
       const moves = navigation(item)
       const wheel = wheeled(item)
       // A keyboard movement can move a component's viewport while its draw brings the highlight
@@ -968,7 +981,7 @@ function createLoop(options: AppOptions, columns: number, rows: number, clock: (
 
   /** Presses one key by its shortcut: `"down"`, `"enter"`, `"space"`, `"ctrl+k"`, `"x"`. */
   function press(shortcut: string) {
-    const parts = shortcut.split("+")
+    const parts = shortcutParts(shortcut)
     const name = parts[parts.length - 1]
     const space = name === "space"
     const single = space || name.length === 1

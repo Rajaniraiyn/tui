@@ -28,6 +28,7 @@ type KeyName =
   | "f10"
   | "f11"
   | "f12"
+  | "copy"
   | "paste"
   | "reply"
   | "shift"
@@ -77,6 +78,7 @@ interface Mouse {
 
 /**
  * A key from the terminal. `paste` is a whole bracketed paste, as text, which never acts as keys.
+ * `copy` is Cmd+C when the terminal passes it on.
  * `reply` is the terminal's answer to a question asked of it. With `keyEvents`, `shift`, `ctrl`
  * and `alt` come as keys of their own, and `focus` and `blur` say the window got or lost the focus.
  * @experimental
@@ -275,7 +277,7 @@ function codeKey(parts: string[], modifiers: number, event: KeyEvent): Key | nul
   }
   // With Super, Hyper or Meta held, as Cmd is, the key is the system's, never text.
   if ((modifiers - 1) & 56) {
-    return null
+    return code === 99 && ((modifiers - 1) & 63) === 8 ? key("copy", "", modifiers, event) : null
   }
   if (code >= 57399 && code < 57399 + KEYPAD_TEXT.length) {
     return key("char", KEYPAD_TEXT[code - 57399] ?? "", modifiers, event)
@@ -740,13 +742,17 @@ function createKeyReader(options: KeyReaderOptions = {}) {
 /** @experimental */
 type KeyReader = ReturnType<typeof createKeyReader>
 
+function shortcutParts(shortcut: string) {
+  return shortcut === "cmd+c" ? ["copy"] : shortcut.split("+")
+}
+
 /**
  * A shortcut like `"ctrl+k"`, `"alt+enter"`, `"shift+tab"` or `"ctrl+space"`, matched against a
  * key. The space bar is `"space"`.
  * @experimental
  */
 function matchesShortcut(item: Key, shortcut: string) {
-  const parts = shortcut.toLowerCase().split("+")
+  const parts = shortcutParts(shortcut.toLowerCase())
   const name = parts[parts.length - 1]
   const wants = (modifier: string) => parts.includes(modifier)
   if (wants("ctrl") !== item.ctrl || wants("alt") !== item.alt || wants("shift") !== item.shift) {
@@ -769,4 +775,5 @@ export {
   type Mouse,
   type MouseAction,
   type MouseButton,
+  shortcutParts,
 }

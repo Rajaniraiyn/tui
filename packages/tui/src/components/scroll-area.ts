@@ -4,10 +4,12 @@ import {
   anchoredOffset,
   type ScrollAnchor,
   scrollByKey,
+  scrollIntoView,
   wheelKey,
   wheelOffset,
   wheelSteps,
 } from "../behaviors/scroll.ts"
+import { editText, indexAtColumn } from "../behaviors/text-editing.ts"
 import {
   type ChangeDetails,
   controllable,
@@ -16,11 +18,26 @@ import {
   type RootProps,
 } from "../primitive/primitive.ts"
 import type { Key } from "../terminal/keys.ts"
+import { widthOf } from "../text/text.ts"
+import {
+  activeSelection,
+  drawTextRow,
+  liveSelection,
+  moveCursor,
+  prepareSelection,
+  selectedText,
+  selectionKey,
+  startSelection,
+  textCursor,
+  type TextCursor,
+} from "./text-selection.ts"
 
 /** @experimental */
 interface ScrollAreaProps extends RootProps {
   /** The lines, drawn by `Viewport` when it's given no body. */
   lines?: readonly string[]
+  /** Lets the user select and copy text drawn from `lines`. Off by default. */
+  selectable?: boolean
   /** How many rows the content has, when a body draws it; the lines' count by default. */
   total?: number
   /** Whether a bar on the right shows where the view is. It does unless this is false. */
@@ -47,10 +64,48 @@ interface ScrollAreaProps extends RootProps {
   wheelAsArrows?: boolean
 }
 
+function extendByKey<State extends TextCursor>(
+  state: State,
+  lines: readonly string[],
+  key: Key,
+  ambiguous: number,
+) {
+  if (!key.shift || !lines.length) {
+    return false
+  }
+  const line = state.line
+  const value = lines[line] ?? ""
+  if ((key.name === "up" || key.name === "down") && !key.ctrl && !key.alt) {
+    const target = line + (key.name === "up" ? -1 : 1)
+    if (target >= 0 && target < lines.length) {
+      const goal = state.goal < 0 ? widthOf(value.slice(0, state.cursor), ambiguous) : state.goal
+      const next = lines[target] ?? ""
+      const at = indexAtColumn(next, goal, ambiguous)
+      moveCursor(state, at, true, target, goal)
+    }
+    return true
+  }
+  if (key.name !== "left" && key.name !== "right" && key.name !== "home" && key.name !== "end") {
+    return false
+  }
+  if (key.name === "left" && state.cursor === 0 && line > 0) {
+    moveCursor(state, lines[line - 1]?.length ?? 0, true, line - 1)
+  } else if (key.name === "right" && state.cursor === value.length && line + 1 < lines.length) {
+    moveCursor(state, 0, true, line + 1)
+  } else {
+    const next = editText({ value, cursor: state.cursor }, key)
+    if (next) {
+      moveCursor(state, next.cursor, true, line)
+    }
+  }
+  return true
+}
+
 function createScrollArea() {
   return definePrimitive({
     name: "scroll-area",
     state: (context: PrimitiveContext<ScrollAreaProps>) => ({
+      ...textCursor(),
       offset: controllable(
         context,
         "offset",
@@ -177,6 +232,10 @@ function createScrollArea() {
       return {
         total,
         offset: current,
+        /** Whether there's text to copy, without reading it. */
+        hasSelection: () => activeSelection(state) !== null,
+        /** The selected text, with a newline between lines. */
+        selectedText: () => selectedText(state),
         /** Scrolls so `offset` is the first row in view. */
         scrollTo: (offset: number) => scrollTo(offset, null),
         /** Scrolls to the end: the newest line of a log. */
@@ -187,8 +246,24 @@ function createScrollArea() {
         isAtStart: () => current() === 0,
         /** Whether the last row is in view. */
         isAtEnd: () => current() >= most(),
-        /** What a key does to the view, as `Viewport` does with it. True when it scrolled. */
+        /** What a key does to the view, as `Viewport` does with it. True when it took the key. */
         scroll: (key: Key) => {
+          const selection = liveSelection(state)
+          const lines = context.props().lines
+          if (selection && lines) {
+            if (selectionKey(state, key)) {
+              return true
+            }
+            if (extendByKey(state, lines, key, selection.frame.cells.ambiguousWidth)) {
+              const offset = current()
+              const next = scrollIntoView(offset, state.line, state.rows, total())
+              if (next !== offset) {
+                scrollTo(next, key)
+              }
+              context.redraw()
+              return true
+            }
+          }
           const next = scrollByKey(current(), key, state.rows, total())
           return next !== null && scrollTo(next, key)
         },
@@ -224,6 +299,22 @@ function createScrollArea() {
       const Viewport = slot("viewport", {
         focusable: true,
         keys: (key, viewport) => viewport.api.scroll(key),
+        mouse: (key, viewport) =>
+          !!liveSelection(viewport.state) &&
+          startSelection(viewport, key, (x, y, extend, rect) => {
+            const lines = viewport.core.props.lines
+            if (!lines?.length) {
+              return
+            }
+            const row = Math.max(0, Math.min(rect.rows - 1, y))
+            if (y !== row) {
+              viewport.api.scrollTo(viewport.api.offset() + y - row)
+            }
+            const line = Math.min(lines.length - 1, viewport.api.offset() + row)
+            const column = Math.max(0, Math.min(rect.columns, x))
+            const at = indexAtColumn(lines[line] ?? "", column, viewport.frame.cells.ambiguousWidth)
+            moveCursor(viewport.state, at, extend, line)
+          }),
         wheel: (key, viewport) => {
           const arrow = viewport.props.wheelAsArrows ? wheelKey(key) : null
           if (arrow) {
@@ -266,9 +357,20 @@ function createScrollArea() {
         draw: (viewport) => {
           const lines = viewport.props.lines ?? []
           const offset = viewport.api.offset()
-          const { x, y, rows } = viewport.rect
+          const { y, rows } = viewport.rect
+          const state = viewport.state
+          prepareSelection(viewport, lines)
+          if (
+            state.selection &&
+            !activeSelection(state) &&
+            (state.line < offset || state.line >= Math.min(offset + rows, lines.length))
+          ) {
+            moveCursor(state, 0, false, Math.min(offset, lines.length - 1))
+          }
           for (let row = 0; row < rows && offset + row < lines.length; row++) {
-            text(viewport.frame, x, y + row, lines[offset + row], viewport.style, viewport.rect)
+            const line = offset + row
+            const value = lines[line] ?? ""
+            drawTextRow(viewport, y + row, value, viewport.style, 0, line)
           }
         },
       })

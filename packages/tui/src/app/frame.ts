@@ -230,6 +230,8 @@ interface Frame {
    * sets it, and it clears on release.
    */
   captureKey: ((key: Key) => 0 | 1 | 2 | 3) | null
+  /** @internal Inside these bounds, only the last drag in a read moves the selection. */
+  dragBounds: Rect | null
   /**
    * @internal Ends the active pointer capture: `true` runs its `onCancel`, `false` only stops it.
    * Null when nothing captures the pointer.
@@ -350,6 +352,7 @@ function createFrame(
     captureKey: null,
     captureEnd: null,
     captureId: 0,
+    dragBounds: null,
     pointerRoot: "",
     animating: false,
     pointer: { x: -1, y: -1 },

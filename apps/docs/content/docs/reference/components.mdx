@@ -190,6 +190,18 @@ Nested nodes, with the expanded ones' children in view and one node selected.
 
 Parts: `Root`, `Content`, `Item`. `Content` takes the focus and draws the visible rows, indented and scrolled to the highlighted row. Right expands a collapsed node or moves to its first child; Left collapses an expanded node or moves to its parent. Up and Down, Home and End, the page keys, and typeahead follow the visible rows. The wheel scrolls the view without moving the highlight, unless `wheelAsArrows` is set. A click on a node's marker expands or collapses it, and a click on the row selects it. `flattenTree(items, expanded)` returns the visible rows.
 
+## Text selection
+
+Set `selectable: true` on an `Input`, `Textarea`, `FormField`, or `ScrollArea` with `lines`. Selection is off by default. Add `readOnly: true` to a field to allow copying without editing.
+
+Hold Shift with the arrows, Home, or End, or drag with `mouse: true`. Ctrl+Insert or Cmd+C (if the terminal passes it on) copies the original text without soft wraps. The terminal must allow clipboard writes. An agent can't copy a selection. Ctrl+C still reaches the app, even with text selected.
+
+For native drag and copy, leave `mouse` off. The terminal owns that selection, so its usual copy shortcut works, including Cmd+C on Mac. The component can't read or replace it.
+
+Typing or pasting replaces selected text. Backspace and Delete remove it. Ctrl+A still moves to the start of the line. Escape clears the selection before a form cancels or a dialog closes, unless the dialog's `keys` handler takes it first. Moving focus away or turning selection off also clears it.
+
+After drawing `Field` or `Viewport`, call `root.api.hasSelection()` to check for a selection or `root.api.selectedText()` to read it (`""` if empty). `theme.selection` sets the highlight. A selected space or line break just past a full row highlights the last character instead.
+
 ## Input
 
 One line of text, edited the way a shell edits.
@@ -200,7 +212,8 @@ One line of text, edited the way a shell edits.
 | `onValueChange(value, details)` | Reasons: `input-change`, `clear-press`, or `imperative`.                                   |
 | `placeholder`                   | Drawn dimmed while the input is empty.                                                     |
 | `onSubmit(value, key)`          | Enter, typed on its own; `key` is null when the program or an agent submits.               |
-| `disabled`, `readOnly`          | Whether it takes no keys and Tab skips it. A disabled input is drawn dimmed.               |
+| `disabled`, `readOnly`          | Both prevent edits. A disabled input is dimmed and takes no focus.                         |
+| `selectable`                    | Enables [text selection](#text-selection), even when read-only. Off by default.            |
 | `error`                         | Why it is invalid. `Message` draws it, and the text is drawn in the theme's `destructive`. |
 | `description`                   | Drawn by `Message` while the input has no error.                                           |
 | `required`                      | Whether an empty value is invalid in a `Form`.                                             |
@@ -220,7 +233,8 @@ Text with a cursor, wrapped to its width at spaces and beside Chinese and Japane
 | `placeholder`                   | Drawn dimmed while the textarea is empty.                                                                         |
 | `onSubmit(value, key)`          | Enter, typed on its own; `key` is null when the program or an agent submits. Without it, Enter starts a new line. |
 | `submitShortcut`                | `"enter"`, with Shift+Enter for a new line, or `"mod+enter"`, with Enter for a new line. `"enter"` unless set.    |
-| `disabled`, `readOnly`          | Whether it takes no keys and Tab skips it. A disabled textarea is drawn dimmed.                                   |
+| `disabled`, `readOnly`          | Both prevent edits. A disabled textarea is dimmed and takes no focus.                                             |
+| `selectable`                    | Enables [text selection](#text-selection) across wrapped rows and line breaks. Off by default.                    |
 | `error`                         | Why it is invalid. `Message` draws it, and the text is drawn in the theme's `destructive`.                        |
 | `description`                   | Drawn by `Message` while the textarea has no error.                                                               |
 | `required`                      | Whether an empty value is invalid in a `Form`.                                                                    |
@@ -242,7 +256,7 @@ A set of labeled fields that submits once, validates on submit, and shows each e
 | `onSubmit(values, key)`           | Called with every value, in field order, when the form is valid.                                  |
 | `onCancel(key)`                   | Escape, while it is given.                                                                        |
 
-Parts: `Root`, `Content`. `Content` draws each field's label, field, description, and error. Enter submits from a text field, Ctrl+Enter from a textarea, and Escape calls `onCancel`. An invalid submit marks every field that failed, draws its error under it, and focuses the first invalid field. A field's error clears on the next change that makes it valid. `root.api.values()`, `root.api.value(name)`, `root.api.error(name)`, `root.api.errors()`, `root.api.setValue(name, value)`, `root.api.submit()`, and `root.api.cancel(key)` read and change it. Disabled and read-only fields keep their values but are skipped by Tab. A field's focus id is `<form id>:<field name>/field`.
+Parts: `Root`, `Content`. `Content` draws each field's label, field, description, and error. Enter submits from a text field, Ctrl+Enter from a textarea, and Escape calls `onCancel`. An invalid submit marks every field that failed, draws its error under it, and focuses the first invalid field. A field's error clears on the next change that makes it valid. `root.api.values()`, `root.api.value(name)`, `root.api.error(name)`, `root.api.errors()`, `root.api.setValue(name, value)`, `root.api.submit()`, and `root.api.cancel(key)` read and change it. Disabled and read-only fields keep their values. Tab skips disabled fields and read-only fields that don't allow selection. A field's focus id is `<form id>:<field name>/field`.
 
 The form's `agent` setting applies to every field it draws: `"secret"` redacts each field's value in agent snapshots and change events, and `"hidden"` leaves the fields and their changes out. A field's own `agent` setting is at least as strict, never less.
 
@@ -257,7 +271,8 @@ Each field is a `FormField`:
 | `placeholder`             | Drawn dimmed while it is empty.                                                                                        |
 | `description`             | Drawn under the field while it has no error.                                                                           |
 | `required`                | Whether an empty value is invalid.                                                                                     |
-| `readOnly`, `disabled`    | Skip it in Tab. A disabled field is drawn dimmed.                                                                      |
+| `readOnly`, `disabled`    | Both prevent edits. A disabled field is dimmed and takes no focus.                                                     |
+| `selectable`              | Enables [text selection](#text-selection) for this field. Off by default.                                              |
 | `maxLength`               | The most characters it takes.                                                                                          |
 | `rows`                    | How many rows a textarea takes. 3 unless set.                                                                          |
 | `agent`                   | `"secret"` redacts the field's value, `"hidden"` leaves the field out. The stricter of it and the form's setting wins. |
@@ -284,6 +299,7 @@ Content taller than its view.
 | Prop                              | Description                                                                      |
 | --------------------------------- | -------------------------------------------------------------------------------- |
 | `lines`                           | Lines drawn by `Viewport` when it is given no body.                              |
+| `selectable`                      | Enables [text selection](#text-selection) in `lines`, not in a custom body.      |
 | `total`                           | How many rows the content has when a body draws it. The lines' count by default. |
 | `scrollbar`                       | Whether a bar on the right shows where the view is. It does unless `false`.      |
 | `offset`, `defaultOffset`         | The first row in view.                                                           |
@@ -294,6 +310,8 @@ Content taller than its view.
 | `wheelAsArrows`                   | Turns the wheel into the arrow keys for this view, one row a report.             |
 
 Parts: `Root`, `Viewport`. `Viewport` takes the focus and the arrows scroll by a row, the page keys and Space by a page, Home and End to either end. With `focusable: false` it takes no focus or keys and the wheel still scrolls it. The wheel scrolls it by `wheelRows` rows, and the wheel bubbles to the scrollable part around it at an end. A bar on the right shows where the view is. `root.api.scrollToEnd()`, `root.api.scrollToStart()`, `root.api.isAtEnd()`, and `root.api.isAtStart()` read and move it.
+
+Appending lines keeps a selection. Changing or removing either endpoint line clears it. Copying includes the current text between the endpoints.
 
 ## FocusDetails
 
@@ -423,5 +441,5 @@ These are the behaviors the built-in components use; they are useful in a compon
 - `scrollByKey(offset, key, rows, total)` returns the next offset, or null when the key does not scroll.
 - `scrollIntoView(offset, index, rows, total)` returns the offset that shows `index`, moving as little as it can.
 - `wheelOffset(offset, ticks, rows, total, step?)` returns the offset after `ticks` wheel reports of `step` rows each, 3 unless set, clamped to the content.
-- `createTextEditing()` returns `{ edit(state, key) }`, where `state` is `{ value, cursor }`. It returns the next state, or null when the key is not an edit. It handles arrows, Home and End, word moves, Ctrl+A, Ctrl+E, Ctrl+U, Ctrl+K, Ctrl+W, Alt+Backspace, Alt+D, and Ctrl+D.
+- `createTextEditing()` returns `{ edit(state, key) }`, where `state` is `{ value, cursor, anchor? }`. Pass `anchor` for the [other end of a selection](/docs/behaviors/text-editing#selecting-text). The edit returns `{ value, cursor, reason }`, or null when the key is not an edit. It handles arrows, Home and End, word moves, Ctrl+A, Ctrl+E, Ctrl+U, Ctrl+K, Ctrl+W, Alt+Backspace, Alt+D, and Ctrl+D.
 - `createTypeahead({ timeout?, now? })` returns `{ find(values, labelOf, current, key, isDisabled?), findIndex(count, labelAt, at, key, isDisabled?), isTyping(), reset() }`. Keys typed within `timeout` milliseconds add up; typing one letter again cycles through the items it starts. `findIndex` searches by index so a large collection needs no value array, and `isDisabled` skips items in either search. `isTyping()` is true while a query of more than one letter is within the timeout.

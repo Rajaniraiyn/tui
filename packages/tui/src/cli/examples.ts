@@ -211,6 +211,12 @@ const catalog: Record<
     "The terminal and cells without runApp: a box, a line being typed, and every key that arrives.",
     0,
   ],
+  selection: [
+    "Input",
+    "Select and copy text",
+    "Select text in a field or a conversation. Press F2 to turn selection on or off in each one.",
+    0,
+  ],
   unicode: [
     "Input",
     "Wide and joined characters",

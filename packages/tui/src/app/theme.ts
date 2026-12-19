@@ -39,7 +39,7 @@ interface Theme {
   warning: StyleInput
   /** What's worth knowing: a hint or a count. */
   info: StyleInput
-  /** The background of a chosen row or cell, under its text. */
+  /** The highlight for selected text and chosen rows or cells. */
   selection: StyleInput
   /** The border of the part with the focus. */
   focusBorder: StyleInput
@@ -113,17 +113,20 @@ const classicTheme: Theme = {
  * @experimental
  */
 function mergeStyles(under: StyleInput, over: StyleInput) {
-  return {
-    fg: over.fg ?? under.fg,
-    bg: over.bg ?? under.bg,
-    bold: over.bold ?? under.bold,
-    dim: over.dim ?? under.dim,
-    italic: over.italic ?? under.italic,
-    underline: over.underline ?? under.underline,
-    inverse: over.inverse ?? under.inverse,
-    strikethrough: over.strikethrough ?? under.strikethrough,
-    link: over.link ?? under.link,
-  }
+  return mergeStylesInto({}, under, over) as { [K in keyof Required<StyleInput>]: StyleInput[K] }
+}
+
+function mergeStylesInto(out: StyleInput, under: StyleInput, over: StyleInput) {
+  out.fg = over.fg ?? under.fg
+  out.bg = over.bg ?? under.bg
+  out.bold = over.bold ?? under.bold
+  out.dim = over.dim ?? under.dim
+  out.italic = over.italic ?? under.italic
+  out.underline = over.underline ?? under.underline
+  out.inverse = over.inverse ?? under.inverse
+  out.strikethrough = over.strikethrough ?? under.strikethrough
+  out.link = over.link ?? under.link
+  return out
 }
 
 /**
@@ -377,6 +380,7 @@ export {
   surfaceOf,
   surfaceOfTint,
   mergeStyles,
+  mergeStylesInto,
   mergeThemes,
   type Theme,
 }
