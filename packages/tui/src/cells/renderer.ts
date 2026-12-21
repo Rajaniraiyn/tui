@@ -296,6 +296,8 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   let cursorY = inline ? 0 : -1
   let frameColumns = 0
   let frameRows = 0
+  // Inline, what goes above the next frame, into the scrollback.
+  const printed: Cells[] = []
   // The styles' generation the last frame was drawn from.
   let generation = styles.generation()
   // The shape the terminal's cursor was last asked for, as a DECSCUSR number: 0 for its own.
@@ -619,8 +621,6 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     }
     out.length = 0
     writeAscii(out, "\x1b[?2026h\x1b[?25l")
-    frameColumns = next.columns
-    frameRows = next.rows
     // Styles start over when their table fills: none of the ids the last frame drew is in the
     // table now, so the screen is drawn whole rather than compared with the last frame.
     const current = styles.generation()
@@ -628,6 +628,11 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
       generation = current
       previous = null
     }
+    if (inline && printed.length) {
+      printAbove()
+    }
+    frameColumns = next.columns
+    frameRows = next.rows
     if (previous === null || previous.columns !== next.columns || previous.rows !== next.rows) {
       previous = null
       style = -1
@@ -667,6 +672,40 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
       kept.length = count
     }
     return out.bytes.subarray(0, out.length)
+  }
+
+  /**
+   * Inline, draws what was printed where the frame starts, each block's rows under the last,
+   * and leaves the cursor on the line under them, where the frame starts again, drawn whole.
+   */
+  function printAbove() {
+    for (const cells of printed) {
+      frameColumns = cells.columns
+      frameRows = cells.rows
+      previous = null
+      style = -1
+      begin(cells.rows)
+      for (let y = 0; y < cells.rows; y++) {
+        row(cells, y)
+      }
+      endLink()
+      moveTo(0, cells.rows - 1)
+      writeAscii(out, "\x1b[0m\r\n")
+      cursorX = 0
+      cursorY = 0
+    }
+    printed.length = 0
+    previous = null
+  }
+
+  /**
+   * Inline, puts `cells` above the frame, into the terminal's scrollback, when the next frame is
+   * drawn: drawn once, they stay as a command's output does. Their styles are this renderer's.
+   */
+  function print(cells: Cells) {
+    if (inline && !plain && cells.rows > 0) {
+      printed.push(cells)
+    }
   }
 
   /**
@@ -767,7 +806,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     previous = null
   }
 
-  return { invalidate, leave, render, resize, shapeBytes, shapeReset }
+  return { invalidate, leave, print, render, resize, shapeBytes, shapeReset }
 }
 
 /**
