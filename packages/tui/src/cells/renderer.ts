@@ -697,6 +697,8 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
         row(cells, y)
         endLink()
         writeAscii(out, "\x1b[0m\r\n")
+        // The reset ends the row's style: the next row writes its own again.
+        style = -1
       }
     }
     cursorX = 0

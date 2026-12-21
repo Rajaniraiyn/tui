@@ -53,11 +53,29 @@ test("inline, a printed block taller than the screen goes into the scrollback wh
   const end = out.indexOf("\x1b[J", start)
   // Each row on a line of its own, in order, each ending in a newline that scrolls the screen;
   // nothing moves the cursor up, which would stop at the screen's top and draw over rows.
-  const lines = out.slice(start, end).split("\r\n")
+  // Style resets aside, which start and end each row.
+  const lines = out.slice(start, end).replaceAll("\x1b[0m", "").split("\r\n")
   for (let y = 0; y < 30; y++) {
-    assert.ok(lines[y]?.startsWith("row") && lines[y]?.includes(`${y}\x1b[0m`), `row ${y}`)
+    assert.ok(lines[y]?.startsWith("row") && lines[y]?.endsWith(`G${y}`), `row ${y}`)
   }
   assert.doesNotMatch(out.slice(start, end), /\x1b\[\d*A/)
+})
+
+test("inline, each printed row writes its style again after the reset that ends the row above", () => {
+  const styles = createStyles()
+  const renderer = createRenderer(styles, { inline: true, colors: "16" })
+  const frame = createCells(10, 1)
+  renderer.render(frame)
+  const printed = createCells(10, 2)
+  const red = styles.style({ fg: 1 })
+  write(printed, 0, 0, "one", red)
+  write(printed, 0, 1, "two", red)
+  renderer.print(printed)
+  const out = decode(renderer.render(frame))
+  const [first, second] = out.split("\r\n")
+  const sgr = /\x1b\[[\d;]*31[\d;]*m/
+  assert.match(first ?? "", sgr, "the first row is red")
+  assert.match(second ?? "", sgr, "so is the second, after the reset")
 })
 
 test("full screen, the renderer has no scrollback to print into", () => {
