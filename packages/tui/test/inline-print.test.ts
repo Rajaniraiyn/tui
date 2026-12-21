@@ -25,7 +25,7 @@ test("inline, printed rows go above the frame, which starts again under them, dr
   renderer.print(printed)
   const out = decode(renderer.render(frame))
   // Up to the frame's first row, cleared down, the rows, the line under them, then the frame.
-  assert.match(out, /^\x1b\[\?2026h\x1b\[\?25l\x1b\[1G\x1b\[0m\x1b\[J\n\x1b\[1A/)
+  assert.match(out, /^\x1b\[\?2026h\x1b\[\?25l\x1b\[1G\x1b\[0m\x1b\[J/)
   const one = out.indexOf("one")
   const two = out.indexOf("two")
   const prompt = out.indexOf("prompt")
@@ -35,6 +35,29 @@ test("inline, printed rows go above the frame, which starts again under them, dr
   // Printed once: the next frame draws only what changed.
   write(frame, 0, 0, "Prompt")
   assert.doesNotMatch(decode(renderer.render(frame)), /one|two/)
+})
+
+test("inline, a printed block taller than the screen goes into the scrollback whole", () => {
+  const renderer = createRenderer(createStyles(), { inline: true })
+  const frame = createCells(10, 2)
+  write(frame, 0, 0, "prompt")
+  renderer.render(frame)
+  const printed = createCells(10, 30)
+  for (let y = 0; y < 30; y++) {
+    write(printed, 0, y, `row ${y}`)
+  }
+  renderer.print(printed)
+  const out = decode(renderer.render(frame))
+  const start = out.indexOf("row")
+  // Where the frame starts afresh under the rows.
+  const end = out.indexOf("\x1b[J", start)
+  // Each row on a line of its own, in order, each ending in a newline that scrolls the screen;
+  // nothing moves the cursor up, which would stop at the screen's top and draw over rows.
+  const lines = out.slice(start, end).split("\r\n")
+  for (let y = 0; y < 30; y++) {
+    assert.ok(lines[y]?.startsWith("row") && lines[y]?.includes(`${y}\x1b[0m`), `row ${y}`)
+  }
+  assert.doesNotMatch(out.slice(start, end), /\x1b\[\d*A/)
 })
 
 test("full screen, the renderer has no scrollback to print into", () => {
@@ -47,10 +70,10 @@ test("full screen, the renderer has no scrollback to print into", () => {
   assert.doesNotMatch(decode(renderer.render(frame)), /lost/)
 })
 
-function terminal(columns: number, rows: number) {
+function terminal(columns: number, rows: number, isTTY = true) {
   const written: string[] = []
   const output: TerminalOutput = {
-    isTTY: true,
+    isTTY,
     columns,
     rows,
     write(bytes) {
@@ -107,6 +130,29 @@ test("an inline app prints into the scrollback and changes its rows as it runs",
     assert.equal(app.setRows(50), true)
     app.settle()
     assert.equal(drawn, 10, "up to the screen's rows")
+  } finally {
+    app.stop()
+  }
+})
+
+test("a plain app writes printed rows as text, blank ones included", () => {
+  const { output, input, written } = terminal(20, 10, false)
+  const app = runApp({ output, input, rows: 1, view: (frame) => text(frame, 0, 0, "> ") })
+  try {
+    const before = written.join("").length
+    assert.equal(
+      app.print(3, (frame) => {
+        text(frame, 0, 0, "a")
+        text(frame, 0, 2, "c")
+      }),
+      true,
+    )
+    // A blank separator is a row too.
+    assert.equal(
+      app.print(1, () => {}),
+      true,
+    )
+    assert.equal(written.join("").slice(before), "a\n\nc\n\n")
   } finally {
     app.stop()
   }

@@ -1313,7 +1313,7 @@ function runApp(options: AppOptions) {
       }
       const drawn = loop.block(count, view)
       if (plain) {
-        terminal?.write(renderer.render(drawn))
+        terminal?.write(renderer.plainRows(drawn))
         return true
       }
       renderer.print(drawn)

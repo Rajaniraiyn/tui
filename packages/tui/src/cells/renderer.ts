@@ -677,25 +677,46 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
   /**
    * Inline, draws what was printed where the frame starts, each block's rows under the last,
    * and leaves the cursor on the line under them, where the frame starts again, drawn whole.
+   * Each row ends in a newline, which scrolls the screen when the row is at its bottom, so a
+   * block taller than the screen goes into the scrollback whole: the cursor never moves up past
+   * the frame's first row.
    */
   function printAbove() {
+    moveTo(0, 0)
+    writeAscii(out, "\x1b[0m\x1b[J")
     for (const cells of printed) {
       frameColumns = cells.columns
       frameRows = cells.rows
       previous = null
       style = -1
-      begin(cells.rows)
       for (let y = 0; y < cells.rows; y++) {
+        // The cursor is on row `y`'s line: drawing it moves only along that line.
+        cursorX = 0
+        cursorY = y
+        placed = true
         row(cells, y)
+        endLink()
+        writeAscii(out, "\x1b[0m\r\n")
       }
-      endLink()
-      moveTo(0, cells.rows - 1)
-      writeAscii(out, "\x1b[0m\r\n")
-      cursorX = 0
-      cursorY = 0
     }
+    cursorX = 0
+    cursorY = 0
+    placed = true
     printed.length = 0
     previous = null
+  }
+
+  /**
+   * The text of every row of `cells`, each without its trailing spaces and ending in a newline,
+   * blank rows included: what a plain app writes for printed rows.
+   */
+  function plainRows(cells: Cells) {
+    out.length = 0
+    for (let y = 0; y < cells.rows; y++) {
+      writeText(out, rowText(cells, y).trimEnd())
+      writeAscii(out, "\n")
+    }
+    return out.bytes.subarray(0, out.length)
   }
 
   /**
@@ -806,7 +827,7 @@ function createRenderer(styles: Styles, options: RendererOptions = {}) {
     previous = null
   }
 
-  return { invalidate, leave, print, render, resize, shapeBytes, shapeReset }
+  return { invalidate, leave, plainRows, print, render, resize, shapeBytes, shapeReset }
 }
 
 /**
